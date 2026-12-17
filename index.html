@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pigeons vs Cat: Trafalgar Square</title>
+<meta name="claude:search" content="A VR game for Meta Quest and desktop browsers. Play as a pigeon flapping your arms to fly around a low-poly Trafalgar Square, eating crumbs and dodging a stalking cat, or play as the cat and pounce on the flock. Last pigeon standing wins. Asymmetric hide-and-hunt in the style of Gorilla Tag or I Am Cat, built with WebXR and Three.js.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #f3f1e8; }
+  canvas { display: block; }
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at top, rgba(40,60,110,.85), rgba(5,8,20,.95)); z-index: 10; }
+  .card { background: rgba(10,14,30,.85); border: 1px solid rgba(255,255,255,.12); border-radius: 18px; padding: 28px 32px; width: min(560px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: .5px; }
+  .sub { margin: 0 0 18px; color: #b9c3dd; font-size: 15px; }
+  .roles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+  .role { cursor: pointer; border: 2px solid rgba(255,255,255,.15); border-radius: 14px; padding: 14px; background: rgba(255,255,255,.04); transition: .15s; }
+  .role:hover { border-color: rgba(255,255,255,.4); }
+  .role.sel { border-color: #ffd166; background: rgba(255,209,102,.12); }
+  .role b { display: block; font-size: 18px; margin-bottom: 4px; }
+  .role span { font-size: 13px; color: #b9c3dd; line-height: 1.35; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+  button { cursor: pointer; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 15px; font-weight: 600; }
+  #btnVR { background: #ffd166; color: #1a1400; }
+  #btnVR:disabled { background: #555; color: #aaa; cursor: default; }
+  #btnDesk { background: #3b82f6; color: white; }
+  .help { margin-top: 16px; font-size: 13px; color: #b9c3dd; line-height: 1.5; }
+  .help code { background: rgba(255,255,255,.1); padding: 1px 5px; border-radius: 4px; color: #fff; }
+  #hud { position: fixed; left: 16px; top: 14px; z-index: 5; font-size: 15px; line-height: 1.5; text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none; display: none; }
+  #hud b { font-size: 20px; }
+  #msg { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); font-size: 28px; font-weight: 700; text-shadow: 0 2px 8px rgba(0,0,0,.8); pointer-events: none; z-index: 5; opacity: 0; transition: opacity .3s; text-align: center; }
+  #end { display: none; }
+  #end .card { text-align: center; }
+  #end h1 { font-size: 34px; }
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: rgba(255,255,255,.6); z-index: 5; display: none; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<div id="overlay">
+  <div class="card">
+    <h1>Pigeons vs Cat</h1>
+    <p class="sub">Trafalgar Square. One cat. A flock of pigeons. Last pigeon standing.</p>
+    <div class="roles">
+      <div class="role sel" id="rolePigeon"><b>🕊️ Pigeon</b><span>Flap your arms to fly. Eat crumbs for points. Watch the flock: when they scatter, something is coming.</span></div>
+      <div class="role" id="roleCat"><b>🐈 Cat</b><span>Stay low, stalk from behind the lions, and pounce when a pigeon has its head down in the crumbs.</span></div>
+    </div>
+    <div class="btns">
+      <button id="btnVR" disabled>Checking VR…</button>
+      <button id="btnDesk">Play on desktop</button>
+    </div>
+    <div class="help" id="helpText"></div>
+  </div>
+</div>
+
+<div id="end">
+  <div id="overlayEnd" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,8,20,.8);z-index:11">
+    <div class="card">
+      <h1 id="endTitle">Round over</h1>
+      <p class="sub" id="endSub"></p>
+      <div class="btns" style="justify-content:center"><button id="btnAgain" style="background:#ffd166;color:#1a1400">Play again</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="hud"></div>
+<div id="msg"></div>
+<div id="crosshair"></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ───────────────────────────── Config ─────────────────────────────
+const CFG = {
+  pigeonCount: 9,          // AI pigeons (plus you if you're a pigeon)
+  roundSeconds: 180,
+  foodCount: 26,
+  pigeonScale: 0.18,       // rig scale when playing pigeon (how small the world feels)
+  catScale: 0.28,
+  gravity: 7.0,
+  flapUp: 3.4, flapFwd: 2.2,
+  glideLift: 5.6, drag: 0.35, glideDrag: 0.12,
+  walk: 1.6,
+  catWalk: 3.0, catStalk: 1.1, catPounce: 7.5, pounceTime: 0.42, pounceCooldown: 1.4,
+  catchRadius: 0.8, alertRadius: 5.0, scareRadius: 1.5, timeScale: 1,
+};
+
+// ───────────────────────────── Renderer / scene ─────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fc4e8);
+scene.fog = new THREE.Fog(0x9fc4e8, 140, 420);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.02, 500);
+const rig = new THREE.Group();   // the player: moves and scales; camera is the head
+rig.add(camera);
+scene.add(rig);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// Lights: late afternoon London
+const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x5a5346, 0.8); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff0d6, 2.2);
+sun.position.set(-40, 60, 30); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 60, bottom: -60, near: 1, far: 200 }); sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+// ───────────────────────────── Materials helpers ─────────────────────────────
+const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.0, ...o });
+const mats = {
+  paving: M(0x9a9690), pavingDark: M(0x7d7873), stone: M(0xcfc5ad), stoneDark: M(0xb3a98f),
+  granite: M(0x6d6a66), bronze: M(0x4d3f2a, { metalness: 0.5, roughness: 0.55 }),
+  water: waterMat(), lamp: M(0x1d1f22), grass: M(0x6e9b4f), red: M(0xb3202a),
+  pigeonGrey: M(0x8b8f99), pigeonDark: M(0x4c505a), pigeonNeck: M(0x5e8f6a, { metalness: 0.3, roughness: 0.4 }), beak: M(0x3a3230), eye: M(0x111111),
+  catFur: M(0xd98a3d), catStripe: M(0xa85f22), catPink: M(0xe8a1a1), catEye: M(0x6bd36b, { emissive: 0x1f4d1f }),
+  crumb: M(0xe8c56b), crumbDark: M(0xc49a3c),
+};
+function waterMat() { return new THREE.MeshStandardMaterial({ color: 0x3f8fbf, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 }); }
+
+// ───────────────────────────── Trafalgar Square ─────────────────────────────
+// Coordinates: +x east, -z north (National Gallery), +z south (Nelson's Column), metres.
+const world = new THREE.Group(); scene.add(world);
+const colliders = [];   // {x,z,r} cylinders the ground-walkers can't enter
+function box(w, h, d, mat, x, y, z, ry = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.y = ry;
+  m.castShadow = true; m.receiveShadow = true; world.add(m); return m;
+}
+function cyl(rt, rb, h, mat, x, y, z, seg = 24) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true; world.add(m); return m;
+}
+
+// Ground: big paving with a darker ring pattern
+{
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), mats.paving); g.rotation.x = -Math.PI / 2; g.receiveShadow = true; world.add(g);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(14, 15, 64), mats.pavingDark); ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.005, 14); world.add(ring);
+  for (let i = -5; i <= 5; i++) { // paving lines
+    const l1 = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 120), mats.pavingDark); l1.rotation.x = -Math.PI / 2; l1.position.set(i * 12, 0.004, 0); world.add(l1);
+    const l2 = new THREE.Mesh(new THREE.PlaneGeometry(120, 0.25), mats.pavingDark); l2.rotation.x = -Math.PI / 2; l2.position.set(0, 0.004, i * 12); world.add(l2);
+  }
+}
+
+// Nelson's Column (south-centre)
+{
+  const cx = 0, cz = 16;
+  box(14, 1.2, 14, mats.granite, cx, 0.6, cz);
+  box(10, 1.2, 10, mats.granite, cx, 1.8, cz);
+  box(6, 4, 6, mats.granite, cx, 4.4, cz);                 // pedestal
+  cyl(1.6, 1.9, 40, mats.granite, cx, 26.4, cz, 20);       // shaft
+  cyl(2.6, 1.6, 2.2, mats.stone, cx, 47.5, cz, 20);        // capital
+  box(1.2, 4.6, 1.2, mats.bronze, cx, 51, cz);             // Nelson
+  colliders.push({ x: cx, z: cz, r: 7.3 });
+  // four bronze lions at the corners
+  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const lx = cx + sx * 9, lz = cz + sz * 9;
+    box(3.2, 1.4, 5.6, mats.granite, lx, 0.7, lz);
+    const body = box(1.9, 1.4, 4.4, mats.bronze, lx, 2.1, lz);
+    box(1.5, 1.5, 1.4, mats.bronze, lx, 3.0, lz - 2.0 * sz); // head looks outward
+    box(0.5, 0.5, 2.0, mats.bronze, lx + 0.6 * sx, 1.6, lz + 2.4 * sz);
+    colliders.push({ x: lx, z: lz, r: 2.6 });
+  }
+}
+
+// Two fountains (north of the column, east and west)
+for (const fx of [-27, 27]) {
+  const fz = -8;
+  cyl(10.5, 10.5, 0.8, mats.stone, fx, 0.4, fz, 40);
+  const w = new THREE.Mesh(new THREE.CircleGeometry(9.6, 40), mats.water); w.rotation.x = -Math.PI / 2; w.position.set(fx, 0.82, fz); world.add(w);
+  cyl(1.4, 2.2, 2.4, mats.stoneDark, fx, 2.0, fz);
+  cyl(3.6, 3.6, 0.3, mats.stone, fx, 3.3, fz, 24);
+  cyl(0.5, 0.9, 2.2, mats.stoneDark, fx, 4.4, fz);
+  const spray = new THREE.Mesh(new THREE.ConeGeometry(0.9, 3.2, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0xdff4ff, transparent: true, opacity: 0.45 }));
+  spray.position.set(fx, 7.0, fz); world.add(spray);
+  colliders.push({ x: fx, z: fz, r: 10.8 });
+}
+
+// North terrace, steps and the National Gallery
+{
+  box(130, 1.5, 24, mats.stone, 0, 0.75, -42);            // raised terrace
+  for (let i = 0; i < 5; i++) box(70, 0.3, 1.2, mats.stoneDark, 0, 0.15 + i * 0.3, -29.4 - i * 1.2); // steps down to the square
+  box(44, 1.2, 1.4, mats.stoneDark, -48, 2.1, -30.3); box(44, 1.2, 1.4, mats.stoneDark, 48, 2.1, -30.3); // balustrades
+  // Gallery facade
+  box(150, 14, 18, mats.stone, 0, 8.5, -66);
+  box(36, 18, 20, mats.stone, 0, 10.5, -66);               // central block
+  box(26, 5, 10, mats.stoneDark, 0, 20.5, -64);             // attic
+  cyl(6, 6, 7, mats.stoneDark, 0, 26, -66, 24); cyl(0, 6.5, 4, mats.stone, 0, 31.5, -66, 24); // dome
+  for (let i = -3; i <= 3; i++) cyl(0.75, 0.75, 11, mats.stone, i * 4.2, 7.0, -55.4, 14);   // portico columns
+  box(30, 1.2, 4, mats.stoneDark, 0, 12.8, -55.4);
+  for (let i = -9; i <= 9; i++) { if (Math.abs(i) < 5) continue; box(2.2, 4, 0.4, mats.stoneDark, i * 7.2, 7, -56.9); } // windows
+  // Fourth plinth-ish and the two statue plinths at the north corners
+  for (const px of [-48, 48]) { box(4, 5, 4, mats.granite, px, 4, -36); box(1.2, 4, 1.2, mats.bronze, px, 8.5, -36); colliders.push({ x: px, z: -36, r: 3 }); }
+}
+
+// East and west framing buildings and the south road
+{
+  box(28, 22, 110, mats.stone, -84, 11, -10); box(28, 22, 110, mats.stoneDark, 84, 11, -10);
+  for (let i = 0; i < 10; i++) for (let k = 0; k < 4; k++) { box(0.4, 3, 2, mats.granite, -69.9, 4 + k * 4.5, -55 + i * 10); box(0.4, 3, 2, mats.granite, 69.9, 4 + k * 4.5, -55 + i * 10); }
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(260, 22), M(0x3c3c40)); road.rotation.x = -Math.PI / 2; road.position.set(0, 0.006, 44); world.add(road);
+  for (let i = -12; i <= 12; i++) { const d = new THREE.Mesh(new THREE.PlaneGeometry(4, 0.3), M(0xdddddd)); d.rotation.x = -Math.PI / 2; d.position.set(i * 10, 0.01, 44); world.add(d); }
+  // red double-decker, parked
+  const bus = box(2.6, 4.6, 11, mats.red, 30, 2.8, 48.5); bus.rotation.y = 0;
+  for (let i = -2; i <= 2; i++) { box(0.1, 1.2, 1.6, M(0x222a33), 28.65, 3.9, 48.5 + i * 2.1); box(0.1, 1.2, 1.6, M(0x222a33), 28.65, 1.6, 48.5 + i * 2.1); }
+  // lamp posts
+  for (const [lx, lz] of [[-14, 0], [14, 0], [-14, 30], [14, 30], [-45, 10], [45, 10], [-45, 32], [45, 32]]) {
+    cyl(0.15, 0.22, 6, mats.lamp, lx, 3, lz, 8); cyl(0.5, 0.35, 0.8, M(0xfff1b8, { emissive: 0xffe08a, emissiveIntensity: 0.6 }), lx, 6.3, lz, 8);
+  }
+  // benches
+  for (const [bx, bz, r] of [[-18, 26, 0], [18, 26, 0], [-40, -4, Math.PI / 2], [40, -4, Math.PI / 2]]) {
+    box(2.2, 0.12, 0.6, M(0x5a3a1e), bx, 0.5, bz, r); box(2.2, 0.5, 0.1, M(0x5a3a1e), bx, 0.85, bz - 0.3, r);
+    box(0.1, 0.5, 0.6, mats.lamp, bx - 1, 0.25, bz, r); box(0.1, 0.5, 0.6, mats.lamp, bx + 1, 0.25, bz, r);
+  }
+}
+
+// ───────────────────────────── Creature models ─────────────────────────────
+function makePigeon(tint) {
+  const g = new THREE.Group();
+  const bodyMat = tint ? M(tint) : mats.pigeonGrey;
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), bodyMat); body.scale.set(1, 0.85, 1.5); body.position.y = 0.14; body.castShadow = true; g.add(body);
+  const neck = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), mats.pigeonNeck); neck.position.set(0, 0.2, 0.14); g.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), bodyMat); head.position.set(0, 0.26, 0.2); g.add(head);
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.07, 6), mats.beak); beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.25, 0.28); g.add(beak);
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), mats.eye); e.position.set(s * 0.045, 0.28, 0.22); g.add(e); }
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.02, 0.16), mats.pigeonDark); tail.position.set(0, 0.13, -0.22); tail.rotation.x = 0.25; g.add(tail);
+  const wings = [];
+  for (const s of [-1, 1]) {
+    const pivot = new THREE.Group(); pivot.position.set(s * 0.08, 0.19, 0.0); g.add(pivot);
+    const w = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.015, 0.16), mats.pigeonDark); w.position.x = s * 0.13; w.castShadow = true; pivot.add(w);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.012, 0.11), mats.pigeonGrey); tip.position.set(s * 0.3, 0, -0.02); pivot.add(tip);
+    wings.push({ pivot, s });
+  }
+  for (const s of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 5), M(0xc4524a)); leg.position.set(s * 0.035, 0.035, 0.02); g.add(leg); }
+  g.userData.wings = wings; g.userData.head = head;
+  return g;
+}
+function makeCat() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.42, 6, 12), mats.catFur); body.rotation.z = Math.PI / 2; body.rotation.y = Math.PI / 2; body.position.y = 0.26; body.castShadow = true; g.add(body);
+  for (let i = 0; i < 4; i++) { const st = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.02, 6, 16), mats.catStripe); st.position.set(0, 0.26, -0.15 + i * 0.11); g.add(st); }
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), mats.catFur); head.position.set(0, 0.38, 0.34); head.castShadow = true; g.add(head);
+  for (const s of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.11, 4), mats.catFur); ear.position.set(s * 0.085, 0.51, 0.31); ear.rotation.y = Math.PI / 4; g.add(ear);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), mats.catEye); eye.position.set(s * 0.055, 0.41, 0.46); g.add(eye);
+    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.035, 0.01), mats.eye); pupil.position.set(s * 0.055, 0.41, 0.485); g.add(pupil);
+  }
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.02, 4), mats.catPink); nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.36, 0.48); g.add(nose);
+  for (const [x, z] of [[-0.09, 0.15], [0.09, 0.15], [-0.09, -0.15], [0.09, -0.15]]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.22, 7), mats.catFur); leg.position.set(x, 0.11, z); g.add(leg); }
+  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.34, -0.34); g.add(tailPivot);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.035, 0.42, 7), mats.catStripe); tail.position.set(0, 0.18, -0.08); tail.rotation.x = 0.5; tailPivot.add(tail);
+  g.userData.tail = tailPivot; g.userData.head = head;
+  return g;
+}
+function makeCrumb() {
+  const g = new THREE.Group();
+  for (let i = 0; i < 5; i++) {
+    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(0.035 + Math.random() * 0.03, 0), i % 2 ? mats.crumb : mats.crumbDark);
+    c.position.set((Math.random() - .5) * 0.3, 0.03, (Math.random() - .5) * 0.3); c.rotation.set(Math.random() * 3, Math.random() * 3, 0); c.castShadow = true; g.add(c);
+  }
+  return g;
+}
+
+// ───────────────────────────── Audio (synth, no files) ─────────────────────────────
+const AU = { ctx: null };
+function audioInit() { try { if (!AU.ctx) AU.ctx = new (window.AudioContext || window.webkitAudioContext)(); if (AU.ctx.state === 'suspended') AU.ctx.resume(); } catch (e) {} }
+function tone(freq, dur, type = 'sine', vol = 0.15, slide = 0) {
+  if (!AU.ctx) return; const t = AU.ctx.currentTime;
+  const o = AU.ctx.createOscillator(), g = AU.ctx.createGain(); o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq + slide), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); o.connect(g).connect(AU.ctx.destination); o.start(t); o.stop(t + dur);
+}
+function noise(dur, vol = 0.12) {
+  if (!AU.ctx) return; const t = AU.ctx.currentTime, n = AU.ctx.sampleRate * dur, buf = AU.ctx.createBuffer(1, n, AU.ctx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const s = AU.ctx.createBufferSource(), g = AU.ctx.createGain(), f = AU.ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900;
+  s.buffer = buf; g.gain.value = vol; s.connect(f).connect(g).connect(AU.ctx.destination); s.start(t);
+}
+const SFX = {
+  flap: () => noise(0.12, 0.1), coo: () => { tone(520, 0.12, 'sine', 0.08, -120); setTimeout(() => tone(440, 0.18, 'sine', 0.08, -80), 110); },
+  peck: () => tone(1800, 0.05, 'square', 0.05), eat: () => { tone(880, 0.08, 'triangle', 0.1); setTimeout(() => tone(1320, 0.1, 'triangle', 0.1), 70); },
+  meow: () => tone(700, 0.35, 'sawtooth', 0.09, -300), pounce: () => noise(0.25, 0.2), caught: () => { noise(0.3, 0.25); tone(220, 0.4, 'sawtooth', 0.12, -150); },
+  alarm: () => { tone(1200, 0.08, 'square', 0.06); setTimeout(() => tone(1500, 0.08, 'square', 0.06), 90); }, win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.25, 'triangle', 0.12), i * 120)),
+};
+
+// ───────────────────────────── Game state ─────────────────────────────
+const G = {
+  role: 'pigeon', running: false, inVR: false, time: 0, left: CFG.roundSeconds,
+  pigeons: [], cat: null, food: [], feathers: [], score: 0, alive: true, winner: null,
+};
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
+const rand = (a, b) => a + Math.random() * (b - a);
+function clearGroup(arr) { for (const o of arr) world.remove(o.mesh || o); arr.length = 0; }
+function pushOutOfColliders(p, extra = 0) {
+  for (const c of colliders) { const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), r = c.r + extra; if (d < r && d > 1e-4) { p.x = c.x + dx / d * r; p.z = c.z + dz / d * r; } }
+  p.x = THREE.MathUtils.clamp(p.x, -64, 64); p.z = THREE.MathUtils.clamp(p.z, -28, 36);
+}
+function randomGroundSpot(minFromPlayer = 0) {
+  for (let i = 0; i < 40; i++) {
+    const p = new THREE.Vector3(rand(-58, 58), 0, rand(-26, 34)); pushOutOfColliders(p, 1.0);
+    if (colliders.every(c => Math.hypot(p.x - c.x, p.z - c.z) > c.r + 0.8) && rig.position.distanceTo(p) >= minFromPlayer) return p;
+  }
+  return new THREE.Vector3(0, 0, 0);
+}
+
+// Pigeons
+function spawnPigeon(isPlayer) {
+  const mesh = makePigeon(isPlayer ? null : [null, null, 0x7c7d8a, 0x9d9890, 0x6d6f7a, 0xb0a8a0][Math.floor(Math.random() * 6)]);
+  const p = { mesh, pos: randomGroundSpot(isPlayer ? 0 : 6), vel: new THREE.Vector3(), yaw: rand(0, 6.28), state: 'ground', alive: true, isPlayer,
+    target: null, fear: 0, hop: 0, flapPhase: Math.random() * 6, timer: rand(0, 2), food: 0, name: isPlayer ? 'You' : PIGEON_NAMES[G.pigeons.length % PIGEON_NAMES.length] };
+  mesh.position.copy(p.pos); world.add(mesh); mesh.visible = !isPlayer; G.pigeons.push(p); return p;
+}
+const PIGEON_NAMES = ['Nigel', 'Doris', 'Crumbs', 'Admiral', 'Pat', 'Brenda', 'Scruff', 'Mabel', 'Clive', 'Pip', 'Gary', 'Winnie'];
+
+function spawnCat(isPlayer) {
+  const mesh = makeCat(); const pos = isPlayer ? new THREE.Vector3(0, 0, 30) : new THREE.Vector3(Math.random() > 0.5 ? 38 : -38, 0, 24);
+  G.cat = { mesh, pos, vel: new THREE.Vector3(), yaw: Math.PI, state: 'stalk', target: null, pounceT: 0, cooldown: 0, isPlayer, caught: 0, timer: 0, wanderT: null };
+  mesh.position.copy(pos); mesh.visible = !isPlayer; world.add(mesh);
+}
+function spawnFood() { const mesh = makeCrumb(); const pos = randomGroundSpot(); mesh.position.copy(pos); world.add(mesh); G.food.push({ mesh, pos, taken: false }); }
+
+function burstFeathers(pos, color = 0x9aa0aa) {
+  for (let i = 0; i < 14; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.03), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+    m.position.copy(pos).add(new THREE.Vector3(rand(-.2, .2), rand(0, .4), rand(-.2, .2))); m.rotation.set(rand(0, 6), rand(0, 6), 0);
+    world.add(m); G.feathers.push({ mesh: m, vel: new THREE.Vector3(rand(-1, 1), rand(1, 3), rand(-1, 1)), life: rand(1.2, 2.2) });
+  }
+}
+
+// ───────────────────────────── Input ─────────────────────────────
+const keys = {}; addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); }); addEventListener('keyup', e => keys[e.code] = false);
+const mouse = { yaw: 0, pitch: 0, locked: false, click: false };
+document.addEventListener('pointerlockchange', () => mouse.locked = document.pointerLockElement === renderer.domElement);
+addEventListener('mousemove', e => { if (!mouse.locked) return; mouse.yaw -= e.movementX * 0.0022; mouse.pitch = THREE.MathUtils.clamp(mouse.pitch - e.movementY * 0.0022, -1.3, 1.3); });
+renderer.domElement.addEventListener('mousedown', () => { if (G.running && !G.inVR) { if (!mouse.locked) renderer.domElement.requestPointerLock?.(); else mouse.click = true; } });
+
+// XR controllers
+const ctrl = [0, 1].map(i => { const c = renderer.xr.getController(i); rig.add(c); return c; });
+const ctrlPrev = [new THREE.Vector3(), new THREE.Vector3()], ctrlVel = [new THREE.Vector3(), new THREE.Vector3()];
+const hands = ctrl.map(() => { const g = new THREE.Group(); return g; });
+// simple hand visuals: a pigeon wingtip (pigeon) or a paw (cat), attached to each controller
+function buildHandVisuals() {
+  for (let i = 0; i < 2; i++) {
+    ctrl[i].remove(hands[i]); const g = new THREE.Group();
+    if (G.role === 'pigeon') { const w = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.01, 0.1), mats.pigeonDark); w.position.x = (i ? 1 : -1) * 0.08; g.add(w); }
+    else { const paw = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), mats.catFur); g.add(paw); for (let k = 0; k < 3; k++) { const t = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), mats.catPink); t.position.set((k - 1) * 0.03, -0.015, 0.045); g.add(t); } }
+    hands[i] = g; ctrl[i].add(g);
+  }
+}
+function gamepadAxes() {
+  const s = renderer.xr.getSession(); const out = { lx: 0, ly: 0, rx: 0, ry: 0, trig: false, btnA: false };
+  if (!s) return out;
+  for (const src of s.inputSources) {
+    const gp = src.gamepad; if (!gp) continue; const ax = gp.axes; const x = ax[2] ?? ax[0] ?? 0, y = ax[3] ?? ax[1] ?? 0;
+    if (src.handedness === 'left') { out.lx = x; out.ly = y; } else { out.rx = x; out.ry = y; out.trig = out.trig || (gp.buttons[0]?.pressed) || (gp.buttons[1]?.pressed); out.btnA = out.btnA || gp.buttons[4]?.pressed; }
+  }
+  return out;
+}
+let snapCool = 0;
+
+// ───────────────────────────── HUD (DOM + in-VR panel) ─────────────────────────────
+const hud = document.getElementById('hud'), msg = document.getElementById('msg');
+const hudCanvas = document.createElement('canvas'); hudCanvas.width = 512; hudCanvas.height = 128;
+const hudTex = new THREE.CanvasTexture(hudCanvas); const hudPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false }));
+hudPanel.position.set(0, -0.19, -0.5); hudPanel.renderOrder = 999; camera.add(hudPanel); hudPanel.visible = false;
+let msgTimer = 0;
+function say(text, secs = 2.2) { msg.textContent = text; msg.style.opacity = 1; msgTimer = secs; G.vrMsg = text; }
+function drawHUD() {
+  const left = Math.max(0, Math.ceil(G.left)); const alive = G.pigeons.filter(p => p.alive).length;
+  const line1 = G.role === 'pigeon' ? `Crumbs ${G.score}   Pigeons left ${alive}` : `Caught ${G.cat.caught}   Pigeons left ${alive}`;
+  const line2 = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${G.vrMsg && msgTimer > 0 ? '   ' + G.vrMsg : ''}`;
+  hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ')[0]}`;
+  const c = hudCanvas.getContext('2d'); c.clearRect(0, 0, 512, 128);
+  c.fillStyle = 'rgba(0,0,0,0.45)'; c.beginPath(); c.roundRect(0, 0, 512, 128, 24); c.fill();
+  c.fillStyle = '#fff'; c.font = 'bold 40px system-ui'; c.fillText(line1, 20, 52); c.font = '34px system-ui'; c.fillStyle = msgTimer > 0 ? '#ffd166' : '#cfd6e6'; c.fillText(line2, 20, 104);
+  hudTex.needsUpdate = true;
+}
+
+// ───────────────────────────── Round control ─────────────────────────────
+const overlay = document.getElementById('overlay'), endEl = document.getElementById('end');
+function startRound(vr) {
+  clearGroup(G.pigeons); clearGroup(G.food); clearGroup(G.feathers); if (G.cat) world.remove(G.cat.mesh);
+  G.pigeons = []; G.food = []; G.feathers = []; G.score = 0; G.alive = true; G.winner = null; G.left = CFG.roundSeconds; G.time = 0; G.vrMsg = '';
+  G.inVR = vr; G.running = true;
+  for (let i = 0; i < CFG.foodCount; i++) spawnFood();
+  if (G.role === 'pigeon') { const me = spawnPigeon(true); for (let i = 0; i < CFG.pigeonCount; i++) spawnPigeon(false); spawnCat(false); G.me = me; rig.position.copy(me.pos); }
+  else { for (let i = 0; i < CFG.pigeonCount + 1; i++) spawnPigeon(false); spawnCat(true); G.me = G.cat; rig.position.copy(G.cat.pos); }
+  const sc = G.role === 'pigeon' ? CFG.pigeonScale : CFG.catScale; rig.scale.setScalar(sc);
+  mouse.yaw = 0; mouse.pitch = 0; G.yaw = mouse.yaw;
+  if (!vr) { camera.position.set(0, (G.role === 'pigeon' ? 0.3 : 0.4) / sc, 0); camera.rotation.set(0, 0, 0); document.getElementById('crosshair').style.display = 'block'; }
+  else { camera.position.set(0, 0, 0); }
+  buildHandVisuals(); hudPanel.visible = vr;
+  overlay.style.display = 'none'; endEl.style.display = 'none'; hud.style.display = 'block';
+  say(G.role === 'pigeon' ? 'Eat crumbs. Watch for the cat.' : 'Stalk. Stay low. Pounce.', 3);
+  if (G.role === 'pigeon') SFX.coo(); else SFX.meow();
+}
+function endRound(title, sub) {
+  G.running = false; G.winner = title; document.getElementById('crosshair').style.display = 'none';
+  document.getElementById('endTitle').textContent = title; document.getElementById('endSub').textContent = sub; endEl.style.display = 'block';
+  if (document.pointerLockElement) document.exitPointerLock();
+  say(title + ' ' + sub, 12);
+  if (renderer.xr.getSession()) setTimeout(() => renderer.xr.getSession()?.end(), 6000);
+}
+
+// ───────────────────────────── Simulation ─────────────────────────────
+function headYaw() { // world-space yaw the player's head is facing
+  if (G.inVR) { camera.getWorldQuaternion(tmpQ); tmpV.set(0, 0, -1).applyQuaternion(tmpQ); return Math.atan2(-tmpV.x, -tmpV.z); }
+  return mouse.yaw;
+}
+function updatePlayerPigeon(dt) {
+  const me = G.me; if (!me.alive) return;
+  const yaw = headYaw(); const fwd = tmpV.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+  let flap = false, glide = false, walkX = 0, walkZ = 0;
+  if (G.inVR) {
+    // flap: both controllers swinging downward together
+    let down = 0, spread = 0;
+    for (let i = 0; i < 2; i++) { ctrlVel[i].copy(ctrl[i].position).sub(ctrlPrev[i]).divideScalar(Math.max(dt, 1e-3)); ctrlPrev[i].copy(ctrl[i].position); if (ctrlVel[i].y < -1.1) down++; }
+    spread = ctrl[0].position.distanceTo(ctrl[1].position);
+    me.flapCool = Math.max(0, (me.flapCool || 0) - dt);
+    if (down === 2 && me.flapCool === 0) { flap = true; me.flapCool = 0.28; }
+    glide = spread > 0.95 && Math.abs(ctrl[0].position.y - ctrl[1].position.y) < 0.25;
+    const ax = gamepadAxes(); walkX = ax.lx; walkZ = ax.ly;
+    snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; }
+  } else {
+    if (keys.Space && !me.spaceHeld) { flap = true; } me.spaceHeld = !!keys.Space;
+    glide = !!(keys.ShiftLeft || keys.ShiftRight); walkX = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0); walkZ = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+  }
+  const onGround = me.pos.y <= 0.001 && me.vel.y <= 0;
+  if (flap) { me.vel.y = Math.max(me.vel.y, 0) + CFG.flapUp; me.vel.addScaledVector(fwd, CFG.flapFwd); SFX.flap(); me.wingKick = 1; }
+  if (!onGround || me.vel.y > 0) {
+    me.vel.y -= CFG.gravity * dt;
+    if (glide && me.vel.y < 0) { me.vel.y += CFG.glideLift * dt * 0.9; const sp = Math.hypot(me.vel.x, me.vel.z); const want = Math.max(sp, 3.2); me.vel.x = THREE.MathUtils.lerp(me.vel.x, fwd.x * want, dt * 2.5); me.vel.z = THREE.MathUtils.lerp(me.vel.z, fwd.z * want, dt * 2.5); me.vel.y = Math.max(me.vel.y, -1.4); }
+    const dr = glide ? CFG.glideDrag : CFG.drag; me.vel.x -= me.vel.x * dr * dt; me.vel.z -= me.vel.z * dr * dt;
+    // steer a little with the head while flying
+    const sp = Math.hypot(me.vel.x, me.vel.z); if (sp > 0.5) { me.vel.x = THREE.MathUtils.lerp(me.vel.x, fwd.x * sp, dt * 1.6); me.vel.z = THREE.MathUtils.lerp(me.vel.z, fwd.z * sp, dt * 1.6); }
+    me.state = 'fly';
+  } else {
+    me.state = 'ground'; me.vel.x = 0; me.vel.z = 0;
+    if (walkX || walkZ) { const right = tmpV2.set(-fwd.z, 0, fwd.x); me.pos.addScaledVector(fwd, -walkZ * CFG.walk * dt).addScaledVector(right, walkX * CFG.walk * dt); }
+  }
+  me.pos.addScaledVector(me.vel, dt);
+  if (me.pos.y < 0) { me.pos.y = 0; if (me.vel.y < -3) SFX.peck(); me.vel.y = 0; }
+  if (me.pos.y > 60) { me.pos.y = 60; me.vel.y = Math.min(me.vel.y, 0); }
+  pushOutOfColliders(me.pos, 0.2);
+  // building walls: push out of the gallery terrace when low
+  if (me.pos.z < -30 && me.pos.y < 1.5) me.pos.z = -30;
+  rig.position.copy(me.pos);
+  // eat: on the ground near crumbs, looking down (desktop) or just standing in them
+  for (const f of G.food) if (!f.taken && me.pos.y < 0.2 && me.pos.distanceTo(f.pos) < 0.55) { f.taken = true; f.mesh.visible = false; G.score++; me.food++; SFX.eat(); say(`+1 crumb (${G.score})`, 1); setTimeout(() => respawnFood(f), 9000); }
+}
+function respawnFood(f) { if (!G.running) return; f.pos.copy(randomGroundSpot()); f.mesh.position.copy(f.pos); f.mesh.visible = true; f.taken = false; }
+
+function updatePlayerCat(dt) {
+  const c = G.cat; const yaw = headYaw(); const fwd = tmpV.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+  let mx = 0, mz = 0, pounce = false;
+  if (G.inVR) { const ax = gamepadAxes(); mx = ax.lx; mz = ax.ly; pounce = ax.trig || ax.btnA; snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; } }
+  else { mx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0); mz = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0); pounce = mouse.click || keys.Space; mouse.click = false; }
+  c.cooldown = Math.max(0, c.cooldown - dt);
+  if (c.state === 'pounce') {
+    c.pounceT -= dt; c.pos.addScaledVector(c.vel, dt); c.pos.y = Math.max(0, Math.sin((1 - c.pounceT / CFG.pounceTime) * Math.PI) * 0.5);
+    if (c.pounceT <= 0) { c.state = 'stalk'; c.pos.y = 0; c.cooldown = CFG.pounceCooldown; }
+  } else {
+    const right = tmpV2.set(-fwd.z, 0, fwd.x); const moving = Math.hypot(mx, mz) > 0.1;
+    const speed = (keys.ShiftLeft || (G.inVR && Math.hypot(mx, mz) < 0.5)) ? CFG.catStalk : CFG.catWalk;
+    if (moving) c.pos.addScaledVector(fwd, -mz * speed * dt).addScaledVector(right, mx * speed * dt);
+    c.speedNow = moving ? speed : 0;
+    if (pounce && c.cooldown === 0) { c.state = 'pounce'; c.pounceT = CFG.pounceTime; c.vel.copy(fwd).multiplyScalar(CFG.catPounce); SFX.pounce(); }
+  }
+  pushOutOfColliders(c.pos, 0.3); if (c.pos.z < -29.6) c.pos.z = -29.6;
+  rig.position.copy(c.pos);
+  checkCatches(c);
+}
+function checkCatches(c) {
+  if (c.state !== 'pounce') return;
+  for (const p of G.pigeons) {
+    if (!p.alive || p.pos.y > 0.9) continue;
+    if (p.pos.distanceTo(c.pos) < CFG.catchRadius) {
+      p.alive = false; p.mesh.visible = false; c.caught++; burstFeathers(p.pos); SFX.caught();
+      if (p.isPlayer) { G.alive = false; say('The cat got you!', 4); }
+      else say(c.isPlayer ? `Got ${p.name}!` : `${p.name} was caught!`, 2);
+      // the flock panics
+      for (const q of G.pigeons) if (q.alive && !q.isPlayer && q.pos.distanceTo(p.pos) < 14) { q.fear = 1.5 + Math.random(); }
+      SFX.alarm();
+    }
+  }
+}
+
+function updateAIPigeon(p, dt) {
+  if (!p.alive) return;
+  const cat = G.cat; const dCat = p.pos.distanceTo(cat.pos);
+  // Can this pigeon see the cat? A walking or pouncing cat is obvious inside the alert radius.
+  // A stalking cat is only noticed by a pigeon that is facing it (and not head-down in the crumbs), or when it gets very close.
+  const toCat = tmpV.set(cat.pos.x - p.pos.x, 0, cat.pos.z - p.pos.z); const facing = dCat > 1e-3 ? (-Math.sin(p.yaw) * toCat.x + -Math.cos(p.yaw) * toCat.z) / dCat : 0;
+  const pecking = p.state === 'ground' && p.hop === 0;
+  const obvious = cat.state === 'pounce' || (cat.speedNow ?? 0) > 1.5;
+  const noticed = dCat < CFG.alertRadius && (obvious || (facing > 0.35 && !pecking) || (facing > 0.7 && Math.random() < dt * 1.2));
+  const catVisible = noticed || dCat < CFG.scareRadius;
+  // react to the cat and to startled neighbours
+  if (catVisible) p.fear = Math.max(p.fear, dCat < CFG.scareRadius ? 2.0 : 0.9);
+  for (const q of G.pigeons) if (q !== p && q.alive && q.state === 'fly' && q.fear > 0.6 && q.pos.distanceTo(p.pos) < 3) p.fear = Math.max(p.fear, 0.6 + Math.random() * 0.5);
+  p.fear = Math.max(0, p.fear - dt * 0.55);
+  p.timer -= dt;
+  if (p.state === 'ground') {
+    if (p.fear > 0.5) { // take off away from the cat
+      p.state = 'fly'; p.vel.set(p.pos.x - cat.pos.x, 0, p.pos.z - cat.pos.z).normalize().multiplyScalar(4.5 + Math.random() * 2); p.vel.y = 3.6 + Math.random() * 1.5;
+      p.flightT = 2.5 + Math.random() * 3; if (Math.random() < 0.35) SFX.flap(); p.target = null;
+      if (p.pos.distanceTo(rig.position) < 10 && G.role === 'pigeon' && G.alive) say('The flock is scattering!', 1.5);
+      return;
+    }
+    if (!p.target || p.timer <= 0) { // pick food or wander
+      let best = null, bd = 1e9; for (const f of G.food) if (!f.taken) { const d = f.pos.distanceTo(p.pos) + Math.random() * 6; if (d < bd) { bd = d; best = f; } }
+      p.target = best && bd < 22 ? best.pos.clone() : randomGroundSpot(); p.timer = 4 + Math.random() * 5;
+    }
+    const to = tmpV.copy(p.target).sub(p.pos); to.y = 0; const d = to.length();
+    // separation from other grounded pigeons
+    const sep = tmpV2.set(0, 0, 0); for (const q of G.pigeons) if (q !== p && q.alive && q.state === 'ground') { const dd = p.pos.distanceTo(q.pos); if (dd < 0.5 && dd > 1e-3) sep.add(tmpV.copy(p.pos).sub(q.pos).normalize().multiplyScalar((0.5 - dd) * 3)); }
+    if (d > 0.35) { to.copy(p.target).sub(p.pos); to.y = 0; to.normalize().multiplyScalar(0.9 + p.hop * 0.3); p.pos.addScaledVector(to, dt).addScaledVector(sep, dt); p.yaw = THREE.MathUtils.lerp(p.yaw, Math.atan2(-to.x, -to.z), dt * 6); p.hop = (p.hop + dt * 7) % 1; }
+    else { p.hop = 0; const f = G.food.find(f => !f.taken && f.pos.distanceTo(p.pos) < 0.5); if (f && Math.random() < dt * 0.5) { f.taken = true; f.mesh.visible = false; p.food++; setTimeout(() => respawnFood(f), 9000); p.target = null; } p.peck = (p.peck || 0) + dt * 9; }
+    pushOutOfColliders(p.pos, 0.2);
+  } else { // flying
+    p.flightT -= dt; p.vel.y -= CFG.gravity * 0.55 * dt;
+    if (p.flightT > 0) { p.vel.y += (p.fear > 0 ? 5.2 : 4.1) * dt; if (p.pos.y > 7 + p.fear * 3) p.vel.y -= 4 * dt; }
+    // avoid the big things
+    for (const c of colliders) { const dx = p.pos.x - c.x, dz = p.pos.z - c.z, dd = Math.hypot(dx, dz); if (dd < c.r + 1.5 && p.pos.y < 12) { p.vel.x += dx / dd * 6 * dt; p.vel.z += dz / dd * 6 * dt; } }
+    if (p.pos.z < -27 && p.pos.y < 3) p.vel.z += 8 * dt; if (Math.abs(p.pos.x) > 60) p.vel.x -= Math.sign(p.pos.x) * 6 * dt; if (p.pos.z > 34) p.vel.z -= 6 * dt;
+    const sp = Math.hypot(p.vel.x, p.vel.z); if (sp < 2.5) { const a = p.yaw + rand(-0.4, 0.4); p.vel.x += -Math.sin(a) * 4 * dt; p.vel.z += -Math.cos(a) * 4 * dt; }
+    p.pos.addScaledVector(p.vel, dt);
+    if (sp > 0.3) p.yaw = THREE.MathUtils.lerp(p.yaw, Math.atan2(-p.vel.x, -p.vel.z), dt * 4);
+    if (p.pos.y <= 0 && p.flightT <= 0) { p.pos.y = 0; p.vel.set(0, 0, 0); p.state = 'ground'; p.target = null; p.timer = 0; if (p.fear > 0.5) p.fear = 0.3; pushOutOfColliders(p.pos, 0.3); }
+    else if (p.pos.y < 0) { p.pos.y = 0; p.vel.y = Math.abs(p.vel.y) * 0.3 + 1; }
+  }
+  // visuals
+  const m = p.mesh; m.position.copy(p.pos); m.rotation.y = p.yaw;
+  const flapping = p.state === 'fly'; p.flapPhase += dt * (flapping ? 22 : 0);
+  for (const w of m.userData.wings) w.pivot.rotation.z = flapping ? w.s * Math.sin(p.flapPhase) * 0.9 : w.s * 0.05;
+  m.position.y += p.state === 'ground' ? Math.abs(Math.sin(p.hop * Math.PI)) * 0.04 : 0;
+  m.userData.head.position.y = 0.26 - (p.state === 'ground' && p.hop === 0 ? Math.abs(Math.sin(p.peck || 0)) * 0.12 : 0);
+  m.rotation.x = flapping ? THREE.MathUtils.clamp(-p.vel.y * 0.08, -0.5, 0.5) : 0;
+}
+
+function updateAICat(dt) {
+  const c = G.cat; c.cooldown = Math.max(0, c.cooldown - dt); c.timer -= dt;
+  if (c.state === 'pounce') {
+    c.pounceT -= dt; c.pos.addScaledVector(c.vel, dt); c.pos.y = Math.max(0, Math.sin((1 - c.pounceT / CFG.pounceTime) * Math.PI) * 0.5);
+    checkCatches(c);
+    if (c.pounceT <= 0) { c.state = 'stalk'; c.pos.y = 0; c.cooldown = CFG.pounceCooldown; c.target = null; }
+  } else {
+    // choose a grounded pigeon (prefers the player a little, and ones with heads down)
+    if (!c.target || !c.target.alive || c.target.state !== 'ground' || c.timer <= 0) {
+      let best = null, bd = 1e9; for (const p of G.pigeons) if (p.alive && p.state === 'ground' && p.pos.y < 0.3) { const d = p.pos.distanceTo(c.pos) * (p.isPlayer ? 0.85 : 1) * (p.hop === 0 ? 0.8 : 1); if (d < bd) { bd = d; best = p; } }
+      c.target = best; c.timer = 3 + Math.random() * 3;
+    }
+    if (c.target) {
+      const to = tmpV.copy(c.target.pos).sub(c.pos); to.y = 0; const d = to.length(); to.normalize();
+      // stalk: slow when close, approach from behind the target's facing direction when possible
+      const speed = d > 7 ? CFG.catWalk : CFG.catStalk; c.speedNow = speed;
+      c.pos.addScaledVector(to, speed * dt); c.yaw = THREE.MathUtils.lerp(c.yaw, Math.atan2(-to.x, -to.z), dt * 5);
+      if (d < 1.7 && c.cooldown === 0) { c.state = 'pounce'; c.pounceT = CFG.pounceTime; c.vel.copy(to).multiplyScalar(CFG.catPounce); SFX.pounce(); if (c.target.isPlayer || c.pos.distanceTo(rig.position) < 8) say('The cat pounces!', 1.2); }
+    } else { // wander
+      if (!c.wanderT || c.timer <= 0) { c.wanderT = randomGroundSpot(); c.timer = 4; }
+      const to = tmpV.copy(c.wanderT).sub(c.pos); to.y = 0; if (to.length() > 0.5) { to.normalize(); c.pos.addScaledVector(to, CFG.catStalk * dt); c.yaw = THREE.MathUtils.lerp(c.yaw, Math.atan2(-to.x, -to.z), dt * 4); c.speedNow = CFG.catStalk; } else c.speedNow = 0;
+    }
+    pushOutOfColliders(c.pos, 0.3); if (c.pos.z < -29.6) c.pos.z = -29.6;
+  }
+  const m = c.mesh; m.position.copy(c.pos); m.rotation.y = c.yaw;
+  m.userData.tail.rotation.x = Math.sin(G.time * (c.state === 'pounce' ? 20 : 3)) * 0.3; m.scale.y = c.state === 'pounce' ? 1 : (c.speedNow === CFG.catStalk ? 0.7 : 1);
+  // the player (as pigeon) hears a warning purr when the cat is close and closing
+  if (G.role === 'pigeon' && G.alive) { const d = c.pos.distanceTo(rig.position); if (d < 4 && !c.warned) { c.warned = true; SFX.meow(); say('Something is stalking you…', 1.6); } if (d > 6) c.warned = false; }
+}
+
+function updateFeathers(dt) {
+  for (let i = G.feathers.length - 1; i >= 0; i--) { const f = G.feathers[i]; f.life -= dt; f.vel.y -= 2.5 * dt; f.vel.multiplyScalar(0.97); f.mesh.position.addScaledVector(f.vel, dt); f.mesh.rotation.x += dt * 3; f.mesh.rotation.z += dt * 2; if (f.life <= 0 || f.mesh.position.y < 0) { world.remove(f.mesh); G.feathers.splice(i, 1); } }
+}
+
+function checkEnd() {
+  const alive = G.pigeons.filter(p => p.alive);
+  if (G.role === 'pigeon') {
+    if (!G.alive) { const survivors = alive.length; endRound('Caught!', `You ate ${G.score} crumbs. ${survivors} pigeon${survivors === 1 ? '' : 's'} still out there.`); return; }
+    if (alive.length === 1 && alive[0].isPlayer) { SFX.win(); endRound('Last pigeon standing!', `You outlasted the whole flock with ${G.score} crumbs.`); return; }
+    if (G.left <= 0) { const top = [...alive].sort((a, b) => b.food - a.food)[0]; SFX.win(); endRound('The cat gave up.', `${alive.length} survived. Top crumb-eater: ${top.name} (${top.food}). You: ${G.score}.`); }
+  } else {
+    if (alive.length === 0) { SFX.win(); endRound('Square cleared!', `You caught all ${G.cat.caught} pigeons with ${Math.ceil(G.left)}s to spare.`); return; }
+    if (G.left <= 0) endRound('Time\'s up.', `You caught ${G.cat.caught}. ${alive.length} pigeon${alive.length === 1 ? '' : 's'} got away.`);
+  }
+}
+
+// ───────────────────────────── Main loop ─────────────────────────────
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05) * CFG.timeScale;
+  if (G.running) {
+    G.time += dt; G.left -= dt;
+    if (G.role === 'pigeon') { updatePlayerPigeon(dt); updateAICat(dt); } else { updatePlayerCat(dt); }
+    for (const p of G.pigeons) if (!p.isPlayer) updateAIPigeon(p, dt);
+    // player's own wings (desktop third-person-ish hands aren't shown; in VR the controller wingtips flap with your arms)
+    if (!G.inVR) { camera.rotation.set(mouse.pitch, 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
+    // crumbs bob a little so they are easy to spot from the air
+    for (const f of G.food) if (!f.taken) f.mesh.rotation.y += dt * 0.6;
+    updateFeathers(dt);
+    if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) msg.style.opacity = 0; }
+    drawHUD(); checkEnd();
+  } else if (G.inVR === false && !G.running) {
+    // idle: slow orbit of the square behind the menu
+    const t = clock.elapsedTime * 0.08; rig.scale.setScalar(1); rig.rotation.y = 0; rig.position.set(Math.sin(t) * 50, 14, Math.cos(t) * 50 + 8); camera.position.set(0, 0, 0); camera.lookAt(0, 8, 2);
+  }
+  renderer.render(scene, camera);
+});
+
+// ───────────────────────────── Menu / VR entry ─────────────────────────────
+const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
+function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
+  ? 'VR: swing both arms down to flap, hold them out wide to glide, left stick walks, right stick turns. Stand on crumbs to eat.<br>Desktop: <code>Space</code> flap, hold <code>Shift</code> to glide, <code>WASD</code> walk, mouse to look. Click the game to capture the mouse.'
+  : 'VR: left stick to prowl (slow = stalking), right stick to turn, trigger to pounce.<br>Desktop: <code>WASD</code> move, hold <code>Shift</code> to stalk, click or <code>Space</code> to pounce, mouse to look.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
+document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
+btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
+document.getElementById('btnAgain').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); endEl.style.display = 'none'; overlay.style.display = 'flex'; G.inVR = false; hud.style.display = 'none'; hudPanel.visible = false; };
+
+async function checkVR() {
+  if (!navigator.xr) { btnVR.textContent = 'VR not available here'; return; }
+  try { const ok = await navigator.xr.isSessionSupported('immersive-vr'); if (ok) { btnVR.textContent = 'Enter VR'; btnVR.disabled = false; } else btnVR.textContent = 'No VR headset found'; } catch (e) { btnVR.textContent = 'VR blocked in this frame'; }
+}
+btnVR.onclick = async () => {
+  audioInit();
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
+    session.addEventListener('end', () => { G.inVR = false; G.running = false; hudPanel.visible = false; overlay.style.display = 'flex'; hud.style.display = 'none'; });
+    await renderer.xr.setSession(session); renderer.xr.setReferenceSpaceType('local-floor');
+    startRound(true);
+  } catch (e) { btnVR.textContent = 'Could not start VR: ' + (e.message || e); btnVR.disabled = true; }
+};
+checkVR();
+const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
+if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
+window.__pvc = { G, rig, camera, mouse, CFG, THREE };
+</script>
+</body>
+</html>
