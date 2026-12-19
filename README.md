@@ -23,7 +23,7 @@ On a desktop browser, press **Play on desktop**.
 
 You can land on everything: fountain rims, lamp tops, the lions, Nelson's hat, benches, window ledges, roofs.
 Fountain water will not hold you. Flying into a wall costs you your airspeed. While a bomb is ready you see its
-predicted path and a bombsight window looking straight down. A direct hit stuns the cat and scores a bonus.
+predicted path and landing ring; once it's away, a bomb cam window rides down with it and holds on the splat. A direct hit stuns the cat and scores a bonus.
 
 ### Cat
 

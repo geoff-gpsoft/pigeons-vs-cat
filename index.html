@@ -438,14 +438,15 @@ const hudTex = new THREE.CanvasTexture(hudCanvas); const hudPanel = new THREE.Me
 hudPanel.position.set(0, -0.19, -0.5); hudPanel.renderOrder = 999; camera.add(hudPanel); hudPanel.visible = false;
 // Bombsight: a straight-down camera from the pigeon's belly, shown in a small window at the bottom right while a bomb is ready
 const sightRT = new THREE.WebGLRenderTarget(256, 256); const sightCam = new THREE.PerspectiveCamera(80, 1, 0.05, 200); sightCam.rotation.order = 'YXZ';
-const sightPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.13), new THREE.MeshBasicMaterial({ map: sightRT.texture, depthTest: false }));
-sightPanel.position.set(0.27, -0.165, -0.5); sightPanel.renderOrder = 998; camera.add(sightPanel); sightPanel.visible = false;
-{ // border and crosshair for the bombsight
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(0.152, 0.152), new THREE.MeshBasicMaterial({ color: 0x0b1020, depthTest: false })); back.position.z = -0.002; back.renderOrder = 996; sightPanel.add(back);
-  const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.142, 0.142), new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false })); edge.position.z = -0.001; edge.renderOrder = 997; sightPanel.add(edge);
+const sightPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.21), new THREE.MeshBasicMaterial({ map: sightRT.texture, depthTest: false }));
+sightPanel.position.set(0.34, -0.2, -0.5); sightPanel.renderOrder = 998; camera.add(sightPanel); sightPanel.visible = false;
+{ // border and crosshair for the bomb cam
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), new THREE.MeshBasicMaterial({ color: 0x0b1020, depthTest: false })); back.position.z = -0.002; back.renderOrder = 996; sightPanel.add(back);
+  const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.226, 0.226), new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false })); edge.position.z = -0.001; edge.renderOrder = 997; sightPanel.add(edge);
   const cm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthTest: false });
-  for (const [w, h] of [[0.05, 0.003], [0.003, 0.05]]) { const c = new THREE.Mesh(new THREE.PlaneGeometry(w, h), cm); c.position.z = 0.001; c.renderOrder = 999; sightPanel.add(c); }
+  for (const [w, h] of [[0.07, 0.004], [0.004, 0.07]]) { const c = new THREE.Mesh(new THREE.PlaneGeometry(w, h), cm); c.position.z = 0.001; c.renderOrder = 999; sightPanel.add(c); }
 }
+let sightHold = 0; const sightAt = new THREE.Vector3();   // bomb cam: rides down with the poop, then holds on the splat
 // Predicted path of the poop: a dotted arc and a ring where it will land
 const arcDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.035, 6, 5), new THREE.MeshBasicMaterial({ color: 0xffffff }), 40); arcDots.visible = false; arcDots.frustumCulled = false; scene.add(arcDots);
 const arcRing = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 24), new THREE.MeshBasicMaterial({ color: 0xffd166, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })); arcRing.rotation.x = -Math.PI / 2; arcRing.visible = false; scene.add(arcRing);
@@ -475,7 +476,7 @@ const overlay = document.getElementById('overlay'), endEl = document.getElementB
 function startRound(vr) {
   clearGroup(G.pigeons); clearGroup(G.food); clearGroup(G.feathers); if (G.cat) world.remove(G.cat.mesh);
   G.pigeons = []; G.food = []; G.feathers = []; G.score = 0; G.alive = true; G.winner = null; G.left = CFG.roundSeconds; G.time = 0; G.vrMsg = '';
-  G.inVR = vr; G.running = true; for (const p of poops) world.remove(p.mesh); poops.length = 0; for (const m of splats) world.remove(m); splats.length = 0; arcDots.visible = arcRing.visible = sightPanel.visible = false;
+  G.inVR = vr; G.running = true; for (const p of poops) world.remove(p.mesh); poops.length = 0; for (const m of splats) world.remove(m); splats.length = 0; arcDots.visible = arcRing.visible = sightPanel.visible = false; sightHold = 0;
   for (let i = 0; i < CFG.foodCount; i++) spawnFood();
   if (G.role === 'pigeon') { const me = spawnPigeon(true); for (let i = 0; i < CFG.pigeonCount; i++) spawnPigeon(false); spawnCat(false); G.me = me; rig.position.copy(me.pos); }
   else { for (let i = 0; i < CFG.pigeonCount + 1; i++) spawnPigeon(false); spawnCat(true); G.me = G.cat; rig.position.copy(G.cat.pos); }
@@ -634,20 +635,25 @@ function updatePoops(dt) {
     if (!done) for (const q of G.pigeons) if (q.alive && !q.isPlayer && Math.hypot(p.pos.x - q.pos.x, p.pos.z - q.pos.z) < 0.3 && p.pos.y > q.pos.y - 0.05 && p.pos.y < q.pos.y + 0.35) { q.fear = Math.max(q.fear, 1.2); done = true; SFX.splat(); addSplat(p.pos.x, q.pos.y, p.pos.z, 0.35); say(`Splat on ${q.name}!`, 1.5); break; }
     if (landed && !done) {} // (landed handled below)
     if (landed) { if (inWater(p.pos)) SFX.plop(); else { SFX.splat(); addSplat(p.pos.x, p.pos.y, p.pos.z); } }
-    if (done) { world.remove(p.mesh); poops.splice(i, 1); }
+    if (done) { world.remove(p.mesh); poops.splice(i, 1); sightHold = 1.6; sightAt.copy(p.pos); }
   }
+  updateBombCam(dt);
+}
+function updateBombCam(dt) {
+  sightHold = Math.max(0, sightHold - dt);
+  const live = poops[poops.length - 1]; sightPanel.visible = G.running && G.role === 'pigeon' && (!!live || sightHold > 0);
+  if (!sightPanel.visible) return;
+  if (live) { const hs = Math.hypot(live.vel.x, live.vel.z); const yaw = hs > 0.5 ? Math.atan2(-live.vel.x, -live.vel.z) : headYaw(); sightCam.position.set(live.pos.x, live.pos.y + 0.3, live.pos.z); sightCam.rotation.set(-Math.PI / 2, yaw, 0); }
+  else { sightCam.position.set(sightAt.x, sightAt.y + 2.5, sightAt.z); }
 }
 const _pp = { pos: new THREE.Vector3(), vel: new THREE.Vector3() };
 function updatePoopPreview(me) {
   const show = G.running && G.role === 'pigeon' && me.alive && (me.poop || 0) >= 100;
-  arcDots.visible = show; arcRing.visible = show; sightPanel.visible = show; if (!show) return;
+  arcDots.visible = show; arcRing.visible = show; if (!show) return;
   _pp.pos.copy(me.pos); _pp.pos.y -= 0.06; _pp.vel.copy(me.vel); let n = 0; const dt = 1 / 30;
   for (let i = 0; i < 150 && n < 40; i++) { const landed = poopStep(_pp, dt); if ((i % 3 === 0 && _pp.pos.distanceTo(me.pos) > 1.4) || landed) { _m4.makeTranslation(_pp.pos.x, _pp.pos.y, _pp.pos.z); arcDots.setMatrixAt(n++, _m4); } if (landed) break; }
   for (let i = n; i < 40; i++) { _m4.makeScale(0, 0, 0); arcDots.setMatrixAt(i, _m4); }
   arcDots.instanceMatrix.needsUpdate = true; arcRing.position.set(_pp.pos.x, _pp.pos.y + 0.02, _pp.pos.z);
-  // bombsight camera: hangs under the pigeon looking straight down, screen-up = direction of travel
-  const hs = Math.hypot(me.vel.x, me.vel.z); const yaw = hs > 0.5 ? Math.atan2(-me.vel.x, -me.vel.z) : headYaw();
-  sightCam.position.set(me.pos.x, me.pos.y - 0.08, me.pos.z); sightCam.rotation.set(-Math.PI / 2, yaw, 0);
 }
 function renderBombsight() {
   if (!sightPanel.visible) return;
