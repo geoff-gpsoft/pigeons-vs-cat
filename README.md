@@ -29,11 +29,18 @@ predicted path and landing ring; once it's away, a bomb cam window rides down wi
 
 | Action | VR | Desktop |
 |---|---|---|
-| Prowl | Left stick; slow is stalking, which pigeons facing away don't notice | WASD, hold Shift to stalk |
+| Run / stalk | Left stick; push it gently to stalk, which pigeons facing away don't notice | WASD, hold Shift to stalk |
 | Turn | Right stick | Mouse |
-| Pounce | Trigger | Click or Space |
+| Charge and leap | Hold the trigger to crouch, release to spring where you look | Hold Space, release |
+| Quick pounce | Tap the trigger | Click |
+| Wall kick | Trigger again while clawed onto a wall | Space or click while on a wall |
+| Climb a post | Run into a lamp post or column, stick up to shimmy, trigger to leap off | Walk into it, W to shimmy, Space to leap off |
 
-The cat can hop onto anything under about a metre: benches, steps, the fountain rim.
+The cat keeps its momentum, so a running leap goes further. Look up to leap high, flat to leap far. In the air it claws a
+short wall-run up any wall it meets and mantles onto any ledge within reach, so the framing buildings go ledge by ledge,
+the gallery goes terrace, window ledge, roof, central block, attic, dome, and the column goes tier by tier up the pedestal.
+Walls and poles use up grip (the meter on the HUD), which comes back on solid ground. Only the column shaft itself is too
+smooth to climb.
 
 ## Develop
 
@@ -49,6 +56,7 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] Single-player prototype: square, flight, AI flock, AI cat, both roles, round loop
 - [x] Landable scenery, perching flock, stroke-based flight, gaze steering, free look
 - [x] Poop meter, bombsight and trajectory preview, splats, cat stun
+- [x] Cat parkour: momentum, charged leaps, wall-runs, mantles, wall kicks, pole climbing on a grip budget
 - [ ] Multiplayer: shared positions and game state over WebRTC
 - [ ] Proximity voice chat with distance falloff
 - [ ] Cosmetics

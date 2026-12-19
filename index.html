@@ -45,7 +45,7 @@
     <p class="sub">Trafalgar Square. One cat. A flock of pigeons. Last pigeon standing.</p>
     <div class="roles">
       <div class="role sel" id="rolePigeon"><b>🕊️ Pigeon</b><span>Flap your arms to fly. Eat crumbs for points. Watch the flock: when they scatter, something is coming.</span></div>
-      <div class="role" id="roleCat"><b>🐈 Cat</b><span>Stay low, stalk from behind the lions, and pounce when a pigeon has its head down in the crumbs.</span></div>
+      <div class="role" id="roleCat"><b>🐈 Cat</b><span>Stalk from behind the lions, pounce when a pigeon has its head down, and parkour up the lamp posts and ledges after the ones that fly off.</span></div>
     </div>
     <div class="btns">
       <button id="btnVR" disabled>Checking VR…</button>
@@ -91,6 +91,9 @@ const CFG = {
   walk: 1.6,
   poopPerCrumb: 34, poopGravity: 9.0, poopDrag: 0.12, poopStun: 2.5, poopHitBonus: 5,
   catWalk: 3.0, catCreep: 1.9, catStalk: 1.2, pounceRange: 2.2, catPounce: 6.0, pounceHop: 2.4, pounceTime: 1.0, pounceCooldown: 1.4,
+  // player cat parkour: momentum, charged leaps aimed by gaze, wall-runs, mantles, wall kicks and pole climbing on a grip budget
+  catRun: 4.6, catAccel: 14, catAirAccel: 5, leapMin: 5.2, leapMax: 8.8, leapCharge: 0.55, mantleReach: 1.15,
+  wallRun: 3.4, wallRunTime: 0.45, wallSlide: 1.6, wallJump: 5.0, wallJumpUp: 6.4, climbSpeed: 2.2, climbMaxR: 0.9, grip: 9, gripRegen: 3,
   catchRadius: 0.8, alertRadius: 5.0, scareRadius: 1.5, timeScale: 1,
 };
 
@@ -165,21 +168,21 @@ function inWater(p) { return waters.some(w => Math.hypot(p.x - w.x, p.z - w.z) <
 // Move a body out of the scenery. prevY is where it was last frame; anything with a top at or below prevY+step can be
 // stood on (so walkers climb steps and fliers land on roofs); anything taller pushes the body out sideways.
 function resolveBody(pos, prevY, step, radius) {
-  let support = 0;
+  let support = 0, supportSurf = null, wall = null;   // wall: the last surface that pushed the body out, with its outward normal
   for (const s of surfaces) {
     const dx = pos.x - s.x, dz = pos.z - s.z;
     if (s.kind === 'box') {
       const ax = Math.abs(dx), az = Math.abs(dz); if (ax > s.hw + radius || az > s.hd + radius) continue;
-      if (s.top <= prevY + step) { if (s.top > support) support = s.top; }
-      else if (s.bottom < pos.y + 0.25 && pos.y < s.top) { const px = s.hw + radius - ax, pz = s.hd + radius - az; if (px < pz) pos.x = s.x + Math.sign(dx || 1) * (s.hw + radius); else pos.z = s.z + Math.sign(dz || 1) * (s.hd + radius); }
+      if (s.top <= prevY + step) { if (s.top > support) { support = s.top; supportSurf = s; } }
+      else if (s.bottom < pos.y + 0.25 && pos.y < s.top) { const px = s.hw + radius - ax, pz = s.hd + radius - az; if (px < pz) { pos.x = s.x + Math.sign(dx || 1) * (s.hw + radius); wall = { s, nx: Math.sign(dx || 1), nz: 0 }; } else { pos.z = s.z + Math.sign(dz || 1) * (s.hd + radius); wall = { s, nx: 0, nz: Math.sign(dz || 1) }; } }
     } else {
       const d = Math.hypot(dx, dz); if (d > s.r + radius) continue;
-      if (s.top <= prevY + step) { if (d <= s.rTop + radius && s.top > support) support = s.top; }
-      else if (s.bottom < pos.y + 0.25 && pos.y < s.top) { const k = (s.r + radius) / Math.max(d, 1e-4); pos.x = s.x + dx * k; pos.z = s.z + dz * k; }
+      if (s.top <= prevY + step) { if (d <= s.rTop + radius && s.top > support) { support = s.top; supportSurf = s; } }
+      else if (s.bottom < pos.y + 0.25 && pos.y < s.top) { const k = (s.r + radius) / Math.max(d, 1e-4); pos.x = s.x + dx * k; pos.z = s.z + dz * k; wall = { s, nx: dx / Math.max(d, 1e-4), nz: dz / Math.max(d, 1e-4) }; }
     }
   }
   const landed = pos.y <= support; if (landed) pos.y = support;
-  return { support, landed };
+  return { support, landed, supportSurf, wall };
 }
 
 // Ground: big paving with a darker ring pattern
@@ -348,7 +351,7 @@ function noise(dur, vol = 0.12) {
 const SFX = {
   flap: () => noise(0.12, 0.1), coo: () => { tone(520, 0.12, 'sine', 0.08, -120); setTimeout(() => tone(440, 0.18, 'sine', 0.08, -80), 110); },
   peck: () => tone(1800, 0.05, 'square', 0.05), eat: () => { tone(880, 0.08, 'triangle', 0.1); setTimeout(() => tone(1320, 0.1, 'triangle', 0.1), 70); },
-  meow: () => tone(700, 0.35, 'sawtooth', 0.09, -300), pounce: () => noise(0.25, 0.2), caught: () => { noise(0.3, 0.25); tone(220, 0.4, 'sawtooth', 0.12, -150); },
+  meow: () => tone(700, 0.35, 'sawtooth', 0.09, -300), pounce: () => noise(0.25, 0.2), claws: () => noise(0.12, 0.08), caught: () => { noise(0.3, 0.25); tone(220, 0.4, 'sawtooth', 0.12, -150); },
   plop: () => tone(300, 0.08, 'sine', 0.08, -150), splat: () => { noise(0.18, 0.18); tone(140, 0.15, 'triangle', 0.1, -60); }, bombsAway: () => { tone(900, 0.1, 'square', 0.05, 300); setTimeout(() => tone(1200, 0.12, 'square', 0.05, 200), 110); },
   alarm: () => { tone(1200, 0.08, 'square', 0.06); setTimeout(() => tone(1500, 0.08, 'square', 0.06), 90); }, win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.25, 'triangle', 0.12), i * 120)),
 };
@@ -358,7 +361,7 @@ const G = {
   role: 'pigeon', running: false, inVR: false, time: 0, left: CFG.roundSeconds,
   pigeons: [], cat: null, food: [], feathers: [], score: 0, alive: true, winner: null,
 };
-const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
 const rand = (a, b) => a + Math.random() * (b - a);
 function clearGroup(arr) { for (const o of arr) world.remove(o.mesh || o); arr.length = 0; }
 function pushOutOfColliders(p, extra = 0, zMax = 36) {
@@ -384,7 +387,7 @@ const PIGEON_NAMES = ['Nigel', 'Doris', 'Crumbs', 'Admiral', 'Pat', 'Brenda', 'S
 
 function spawnCat(isPlayer) {
   const mesh = makeCat(); const pos = isPlayer ? new THREE.Vector3(0, 0, 30) : new THREE.Vector3(Math.random() > 0.5 ? 38 : -38, 0, 24);
-  G.cat = { mesh, pos, vel: new THREE.Vector3(), yaw: Math.PI, state: 'stalk', target: null, pounceT: 0, cooldown: 0, isPlayer, caught: 0, timer: 0, wanderT: null };
+  G.cat = { mesh, pos, vel: new THREE.Vector3(), yaw: Math.PI, state: 'stalk', target: null, pounceT: 0, cooldown: 0, isPlayer, caught: 0, timer: 0, wanderT: null, stunT: 0, grip: CFG.grip, charge: 0, held: false, wallT: 0, wallAge: 9, wallUsed: false, onWall: null, climb: null, climbA: 0, climbTop: 0, crouch: 0 };
   mesh.position.copy(pos); mesh.visible = !isPlayer; world.add(mesh);
 }
 function spawnFood() { const mesh = makeCrumb(); const pos = randomGroundSpot(); mesh.position.copy(pos); world.add(mesh); G.food.push({ mesh, pos, taken: false }); }
@@ -460,7 +463,7 @@ function say(text, secs = 2.2) { msg.textContent = text; msg.style.opacity = 1; 
 function drawHUD() {
   const left = Math.max(0, Math.ceil(G.left)); const alive = G.pigeons.filter(p => p.alive).length;
   const line1 = G.role === 'pigeon' ? `Crumbs ${G.score}   Pigeons left ${alive}` : `Caught ${G.cat.caught}   Pigeons left ${alive}`;
-  const perched = G.role === 'pigeon' && G.me?.grounded && G.me.support > 0.3 ? `   Perched ${G.me.support.toFixed(1)} m` : '';
+  const perched = G.role === 'pigeon' && G.me?.grounded && G.me.support > 0.3 ? `   Perched ${G.me.support.toFixed(1)} m` : (G.role === 'cat' && G.cat && G.cat.grip < CFG.grip - 0.1 ? `   Grip ${'▮'.repeat(Math.ceil(G.cat.grip / CFG.grip * 6))}${'▯'.repeat(6 - Math.ceil(G.cat.grip / CFG.grip * 6))}` : '');
   const line2 = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${perched}${G.vrMsg && msgTimer > 0 ? '   ' + G.vrMsg : ''}`;
   const poop = G.role === 'pigeon' ? Math.min(100, G.me?.poop || 0) : 0; const ready = poop >= 100;
   hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ').slice(0, 2).join(' · ')}` + (G.role === 'pigeon' ? `<br><span style="display:inline-block;width:120px;height:10px;border:1px solid #fff8;border-radius:5px;vertical-align:middle;overflow:hidden"><span style="display:block;height:100%;width:${poop}%;background:${ready ? '#ffd166' : '#d9c7a0'}"></span></span> ${ready ? 'Bombs away: click / E' : 'poop'}` : '');
@@ -486,7 +489,7 @@ function startRound(vr) {
   else { camera.position.set(0, 0, 0); }
   buildHandVisuals(); hudPanel.visible = vr;
   overlay.style.display = 'none'; endEl.style.display = 'none'; hud.style.display = 'block';
-  say(G.role === 'pigeon' ? 'Eat crumbs. Watch for the cat.' : 'Stalk. Stay low. Pounce.', 3);
+  say(G.role === 'pigeon' ? 'Eat crumbs. Watch for the cat.' : 'Stalk. Charge a leap. Climb anything.', 3);
   if (G.role === 'pigeon') SFX.coo(); else SFX.meow();
 }
 function endRound(title, sub) {
@@ -677,23 +680,100 @@ function catPhysics(c, dt, prevY) {
 }
 function startPounce(c, dir) { c.state = 'pounce'; c.pounceT = CFG.pounceTime; c.vel.set(dir.x * CFG.catPounce, CFG.pounceHop, dir.z * CFG.catPounce); c.grounded = false; SFX.pounce(); }
 
+// ── Player cat: parkour ──
+// The cat keeps its momentum (vel.x/z) on the ground and in the air. Hold the pounce button to crouch and charge, release to
+// spring where you are looking (look up for height, flat for distance; a tap is a quick pounce). In the air it claws a short
+// wall-run up any wall it meets, mantles onto a ledge within reach, kicks off a wall with another press, and shimmies up
+// thin posts (lamp posts, portico columns) with the stick while its grip lasts. Grip comes back on solid ground.
+function climbTopOf(s) { // where a pole climb ends: the pole's top, or the top of whatever sits on it (a lamp head, the portico roof)
+  let top = s.top;
+  for (const t of surfaces) { if (t === s || t.bottom > s.top + 0.3 || t.top <= s.top || t.top > s.top + 1.6) continue; const inside = t.kind === 'box' ? Math.abs(s.x - t.x) < t.hw + 0.3 && Math.abs(s.z - t.z) < t.hd + 0.3 : Math.hypot(s.x - t.x, s.z - t.z) < t.r + 0.3; if (inside && t.top > top) top = t.top; }
+  return top;
+}
+function startClimb(c, s) { c.climb = s; c.climbA = Math.atan2(c.pos.z - s.z, c.pos.x - s.x); c.climbTop = climbTopOf(s); c.state = 'stalk'; c.vel.set(0, 0, 0); c.wallT = 0; SFX.claws(); say('Climbing. Stick up to shimmy, pounce button to leap off.', 1.5); }
+function leap(c, speed, dir) { // dir: unit vector; a leap is a pounce, so it can catch
+  const hz = Math.hypot(dir.x, dir.z) || 1e-4; const elev = THREE.MathUtils.clamp(Math.atan2(dir.y, hz), 0.4, 1.15);
+  const carryX = c.vel.x * 0.5, carryZ = c.vel.z * 0.5;
+  c.vel.set(dir.x / hz * speed * Math.cos(elev) + carryX, speed * Math.sin(elev), dir.z / hz * speed * Math.cos(elev) + carryZ);
+  c.state = 'pounce'; c.pounceT = 9; c.grounded = false; c.climb = null; c.wallUsed = false; c.wallT = 0; c.charge = 0; c.noGrab = 0.3; SFX.pounce();
+}
 function updatePlayerCat(dt) {
-  const c = G.cat; const yaw = headYaw(); const fwd = tmpV.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-  let mx = 0, mz = 0, pounce = false;
-  if (G.inVR) { const ax = gamepadAxes(); mx = ax.lx; mz = ax.ly; pounce = ax.trig || ax.btnA; snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; } }
-  else { mx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0); mz = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0); pounce = mouse.click || keys.Space; mouse.click = false; }
-  c.cooldown = Math.max(0, c.cooldown - dt); const prevY = c.pos.y;
-  if (c.stunT > 0) { c.stunT -= dt; c.speedNow = 0; mx = mz = 0; pounce = false; }
-  if (c.state === 'pounce') { c.pos.x += c.vel.x * dt; c.pos.z += c.vel.z * dt; }
-  else {
-    const right = tmpV2.set(-fwd.z, 0, fwd.x); const moving = Math.hypot(mx, mz) > 0.1;
-    const speed = (keys.ShiftLeft || (G.inVR && Math.hypot(mx, mz) < 0.5)) ? CFG.catStalk : CFG.catWalk;
-    if (moving && c.grounded) c.pos.addScaledVector(fwd, -mz * speed * dt).addScaledVector(right, mx * speed * dt);
-    c.speedNow = moving ? speed : 0;
-    if (pounce && c.cooldown === 0 && c.grounded) startPounce(c, fwd);
+  const c = G.cat; const yaw = headYaw(); const fwd = tmpV2.set(-Math.sin(yaw), 0, -Math.cos(yaw)); const right = tmpV3.set(-fwd.z, 0, fwd.x);
+  let mx = 0, mz = 0, btn = false, stalk = false;
+  if (G.inVR) { const ax = gamepadAxes(); mx = ax.lx; mz = ax.ly; btn = ax.trig || ax.btnA; stalk = Math.hypot(mx, mz) < 0.5; snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; } }
+  else { mx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0); mz = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0); btn = !!keys.Space; stalk = !!keys.ShiftLeft; }
+  const mag = Math.min(1, Math.hypot(mx, mz)); const wishX = mag > 0.1 ? (fwd.x * -mz + right.x * mx) / Math.max(mag, 1e-4) * mag : 0, wishZ = mag > 0.1 ? (fwd.z * -mz + right.z * mx) / Math.max(mag, 1e-4) * mag : 0;
+  c.cooldown = Math.max(0, c.cooldown - dt); c.wallAge += dt; c.noGrab = Math.max(0, (c.noGrab || 0) - dt); const prevY = c.pos.y;
+  if (c.stunT > 0) { c.stunT -= dt; mx = mz = 0; btn = false; c.charge = 0; c.climb = null; }
+  // charge and release
+  const canSpring = c.grounded || c.climb || c.wallAge < 0.12;
+  if (btn && canSpring && c.cooldown === 0) c.charge = Math.min(CFG.leapCharge, c.charge + dt);
+  const released = c.held && !btn; c.held = btn;
+  let fire = (released || c.charge >= CFG.leapCharge && !btn) && c.charge > 0;
+  if (mouse.click) { mouse.click = false; if (canSpring && c.cooldown === 0) { fire = true; c.charge = Math.max(c.charge, 0.01); } }   // desktop click: quick pounce
+  if (fire && c.stunT <= 0) {
+    const k = c.charge / CFG.leapCharge; const speed = THREE.MathUtils.lerp(CFG.leapMin, CFG.leapMax, k * k); const dir = lookDir().clone();
+    if (c.climb && !c.grounded) { // leap off the pole: away from it unless you look past it
+      const s = c.climb; const nx = Math.cos(c.climbA), nz = Math.sin(c.climbA); const out = dir.x * nx + dir.z * nz; if (out < 0.6) { dir.x += nx * (0.6 - out); dir.z += nz * (0.6 - out); dir.normalize(); } c.pos.x = s.x + nx * (s.r + 0.3); c.pos.z = s.z + nz * (s.r + 0.3);
+    } else if (!c.grounded && c.onWall) { // kick off the wall
+      const w = c.onWall; dir.x += w.nx * 1.2; dir.z += w.nz * 1.2; dir.y = Math.max(dir.y, 0.5); dir.normalize();
+    }
+    leap(c, speed, dir); c.cooldown = 0.2;
   }
-  catPhysics(c, dt, prevY);
-  rig.position.copy(c.pos);
+  c.crouch = THREE.MathUtils.lerp(c.crouch, c.charge > 0 && btn ? 0.16 * c.charge / CFG.leapCharge : 0, Math.min(1, dt * 14));
+
+  if (c.climb) { // ── on a pole ──
+    const s = c.climb; const r = s.r + 0.25;
+    if (c.grip > 0) { c.pos.y += -mz * CFG.climbSpeed * dt; c.climbA += mx * dt * 2.0 / r; c.grip -= dt * (Math.abs(mz) > 0.2 ? 1 : 0.5); }
+    else c.pos.y -= 2.0 * dt;                                        // grip gone: sliding down
+    c.pos.x = s.x + Math.cos(c.climbA) * r; c.pos.z = s.z + Math.sin(c.climbA) * r;
+    const floor = heightAt(c.pos.x, c.pos.z, s.bottom + 0.1);
+    if (c.pos.y >= c.climbTop - 0.35) { c.pos.set(s.x, c.climbTop, s.z); c.climb = null; c.grounded = true; c.vel.set(0, 0, 0); say('Up!', 0.8); }   // mantle onto the top
+    else if (c.pos.y <= floor + 0.02 && (mz > 0.2 || c.grip <= 0)) { c.pos.y = floor; c.climb = null; c.grounded = true; c.vel.set(0, 0, 0); }
+    else if (c.pos.y < floor) c.pos.y = floor;
+    c.speedNow = Math.abs(mz) > 0.2 ? 1 : 0; c.grounded = false; if (c.pos.y <= floor + 0.02 && c.climb) c.grounded = true;
+  } else {
+    // ── horizontal momentum ──
+    const target = stalk ? CFG.catStalk : CFG.catRun; const accel = c.grounded ? CFG.catAccel : CFG.catAirAccel;
+    const tx = wishX * target, tz = wishZ * target;
+    if (c.grounded) { c.vel.x = THREE.MathUtils.damp(c.vel.x, tx, accel / 2, dt); c.vel.z = THREE.MathUtils.damp(c.vel.z, tz, accel / 2, dt); }
+    else if (mag > 0.1) { const hs = Math.hypot(c.vel.x, c.vel.z); c.vel.x += wishX * accel * dt; c.vel.z += wishZ * accel * dt; const ns = Math.hypot(c.vel.x, c.vel.z); const cap = Math.max(hs, 2.0); if (ns > cap) { c.vel.x *= cap / ns; c.vel.z *= cap / ns; } }
+    const crouchSlow = btn && c.grounded ? 0.35 : 1;
+    c.pos.x += c.vel.x * dt * crouchSlow; c.pos.z += c.vel.z * dt * crouchSlow;
+    c.speedNow = c.grounded ? Math.hypot(c.vel.x, c.vel.z) * crouchSlow : 0;
+    // ── vertical: gravity, wall-run, wall slide ──
+    const touching = c.onWall && c.wallAge < 0.05;
+    if (c.wallT > 0 && touching) { c.wallT -= dt; c.vel.y = Math.max(c.vel.y, CFG.wallRun * (0.4 + 0.6 * c.wallT / CFG.wallRunTime)); }
+    else { c.vel.y -= CFG.gravity * dt; if (touching && c.vel.y < -CFG.wallSlide && c.grip > 0) { c.vel.y = -CFG.wallSlide; c.grip -= dt * 1.5; } }
+    c.pos.y += c.vel.y * dt;
+    c.pos.x = THREE.MathUtils.clamp(c.pos.x, -70, 70); c.pos.z = THREE.MathUtils.clamp(c.pos.z, -76, 56);   // the building faces are at ±70 and −57
+    const falling = !c.grounded && c.vel.y < -4.5;
+    const r = resolveBody(c.pos, prevY, !c.grounded && !falling ? CFG.mantleReach : 0.9, 0.25);
+    if (r.landed) {
+      if (inWater(c.pos)) { c.pos.y = 0.82; const w = waters.reduce((a, b) => Math.hypot(c.pos.x - b.x, c.pos.z - b.z) < Math.hypot(c.pos.x - a.x, c.pos.z - a.z) ? b : a); const d = Math.hypot(c.pos.x - w.x, c.pos.z - w.z) || 1; c.vel.set((c.pos.x - w.x) / d * 3, 2.5, (c.pos.z - w.z) / d * 3); c.grounded = false; say('Cats hate water!', 1.2); }
+      else {
+        if (!c.grounded) { // landing (or mantling): if we grabbed a ledge from the side, pull onto it
+          const s = r.supportSurf; if (s && s.top > 0.05) { const dx = c.pos.x - s.x, dz = c.pos.z - s.z; if (s.kind === 'box') { if (Math.abs(dx) > s.hw) c.pos.x = s.x + Math.sign(dx) * Math.max(0, s.hw - 0.15); if (Math.abs(dz) > s.hd) c.pos.z = s.z + Math.sign(dz) * Math.max(0, s.hd - 0.15); } else { const d = Math.hypot(dx, dz); if (d > s.rTop && d > 1e-4) { const k = Math.max(0, s.rTop - 0.15) / d; c.pos.x = s.x + dx * k; c.pos.z = s.z + dz * k; } } if (s.top - prevY > 0.3) { SFX.claws(); say('Mantle!', 0.7); } }
+          if (c.vel.y < -7) { c.vel.x *= 0.3; c.vel.z *= 0.3; }   // a big drop takes the run out of you
+        }
+        c.grounded = true; c.vel.y = 0; c.wallUsed = false; c.wallT = 0; c.onWall = null;
+        if (c.state === 'pounce') { c.state = 'stalk'; c.cooldown = Math.max(c.cooldown, 0.2); }
+      }
+    } else {
+      c.grounded = false;
+      const w = r.wall;
+      if (w) {
+        const into = -(wishX * w.nx + wishZ * w.nz) > 0.3 || -(c.vel.x * w.nx + c.vel.z * w.nz) > 0.8;
+        if (into && w.s.kind === 'cyl' && w.s.r <= CFG.climbMaxR && c.grip > 1 && c.stunT <= 0 && c.noGrab === 0) startClimb(c, w.s);
+        else if (c.noGrab === 0) { c.onWall = w; c.wallAge = 0; if (!c.wallUsed && c.vel.y > -3) { c.wallUsed = true; c.wallT = CFG.wallRunTime; SFX.claws(); } }   // any wall you meet in the air: claws in
+        const vin = c.vel.x * w.nx + c.vel.z * w.nz; if (vin < 0) { c.vel.x -= w.nx * vin; c.vel.z -= w.nz * vin; }
+      }
+    }
+    // walking into a thin post from the ground starts a climb too
+    if (c.grounded && r.wall && r.wall.s.kind === 'cyl' && r.wall.s.r <= CFG.climbMaxR && c.grip > 1 && -(wishX * r.wall.nx + wishZ * r.wall.nz) > 0.5 && c.stunT <= 0) startClimb(c, r.wall.s);
+  }
+  if (c.grounded && !c.climb) c.grip = Math.min(CFG.grip, c.grip + CFG.gripRegen * dt);
+  rig.position.copy(c.pos); rig.position.y -= c.crouch;
   checkCatches(c);
 }
 function checkCatches(c) {
@@ -882,7 +962,7 @@ renderer.setAnimationLoop(() => {
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
   ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. Eat crumbs to fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk. Click the game to capture the mouse.'
-  : 'VR: left stick to prowl (slow = stalking), right stick to turn, trigger to pounce.<br>Desktop: <code>WASD</code> move, hold <code>Shift</code> to stalk, click or <code>Space</code> to pounce, mouse to look.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
+  : 'VR: left stick to run (push it gently to stalk), right stick to turn. Hold the trigger to crouch and charge, let go to spring where you look: look up for height, flat for distance. In the air you claw a short way up any wall you hit and pull yourself onto a ledge within reach; press the trigger again against a wall to kick off it. Run into a lamp post or a column and you climb it: stick up to shimmy, trigger to leap off. Your grip runs out on walls and poles and comes back on the ground. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
 document.getElementById('btnAgain').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); endEl.style.display = 'none'; overlay.style.display = 'flex'; G.inVR = false; hud.style.display = 'none'; hudPanel.visible = false; };
