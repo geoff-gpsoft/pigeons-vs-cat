@@ -5,6 +5,9 @@
 <title>Pigeons vs Cat: Trafalgar Square</title>
 <meta name="claude:search" content="A VR game for Meta Quest and desktop browsers. Play as a pigeon flapping your arms to fly around a low-poly Trafalgar Square, eating crumbs and dodging a stalking cat, or play as the cat and pounce on the flock. Last pigeon standing wins. Asymmetric hide-and-hunt in the style of Gorilla Tag or I Am Cat, built with WebXR and Three.js.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #f3f1e8; }
   canvas { display: block; }
@@ -866,11 +869,11 @@ function startRound(vr, desc) {   // desc: the host's layout of the round, when 
 }
 function endRound(title, sub) {
   if (NET.host && G.running) netBroadcast({ t: 'end' });
-  G.running = false; G.winner = title; document.getElementById('crosshair').style.display = 'none';
+  G.running = false; G.menuHeld = true;   // the in-VR menu waits for the buttons to be released first G.winner = title; document.getElementById('crosshair').style.display = 'none';
   document.getElementById('endTitle').textContent = title; document.getElementById('endSub').textContent = sub; endEl.style.display = 'block';
   if (document.pointerLockElement) document.exitPointerLock();
   say(title + ' ' + sub, 12);
-  if (renderer.xr.getSession()) setTimeout(() => renderer.xr.getSession()?.end(), 6000);
+  if (renderer.xr.getSession() && !G.pwa) setTimeout(() => renderer.xr.getSession()?.end(), 6000);   // the installed app stays in VR and shows its menu instead
 }
 
 // ───────────────────────────── People ─────────────────────────────
@@ -1604,6 +1607,8 @@ renderer.setAnimationLoop(() => {
   if (G.running) {
     if (dt > 0) tick(dt);
     renderBombsight();
+  } else if (G.inVR && G.pwa && !G.running && !NET.client) {
+    vrMenu();
   } else if (G.inVR === false && !G.running) {
     // idle: slow orbit of the square behind the menu
     const t = clock.elapsedTime * 0.08; rig.scale.setScalar(1); rig.rotation.y = 0; rig.position.set(Math.sin(t) * 50, 14, Math.cos(t) * 50 + 8); camera.position.set(0, 0, 0); camera.lookAt(0, 8, 2);
@@ -1848,7 +1853,7 @@ window.__pvcNet = { NET, VOICE, hostRoom, joinRoom, netLeave, buildRound, applyS
 
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
-function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
+function setRole(r) { G.role = r; try { localStorage.setItem('pvc-role', r); } catch (e) {} document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
   ? 'VR: swing both arms down to flap: a couple of strokes gets you up and going. Then hold your arms out and glide: you fly where you look, so turn your head to carve a turn, look up to climb, look down to dive for speed. Drop a hand to bank that way. Flap now and then to keep your height. Tilt your hands well back as you stroke to hover or fly backward; stroke harder on one side to bank. Airborne, the right stick only looks around. Land on anything. On foot you hop: push the left stick for one hop and push again for the next, flick the right stick for a hop-turn. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide (<code>A</code>/<code>D</code> bank), hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> hop (one press, one hop), look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
   : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {}
   if (NET.client) netSend(NET.hostConn, { t: 'role', role: r }); const mine = NET.players.get(NET.id); if (mine && NET.host) { mine.role = r; updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); } }
@@ -1863,7 +1868,8 @@ async function checkVR() {
   if (!navigator.xr) { btnVR.textContent = 'VR not available here'; return; }
   try { const ok = await navigator.xr.isSessionSupported('immersive-vr'); if (ok) { btnVR.textContent = 'Enter VR'; btnVR.disabled = false; } else btnVR.textContent = 'No VR headset found'; } catch (e) { btnVR.textContent = 'VR blocked in this frame'; }
 }
-btnVR.onclick = async () => {
+btnVR.onclick = () => enterVR();
+async function enterVR() {
   audioInit();
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
@@ -1872,9 +1878,25 @@ btnVR.onclick = async () => {
     if (NET.client) { G.inVR = true; NET.ready = true; overlay.style.display = 'none'; if (NET.pending) netBegin(); else { rig.scale.setScalar(1); rig.rotation.y = 0; rig.position.set(0, 0, 30); camera.position.set(0, 0, 0); hudPanel.visible = true; drawHUDLines('Room ' + NET.code, 'Waiting for the host to start…', '', false); } }
     else startRound(true);
   } catch (e) { btnVR.textContent = 'Could not start VR: ' + (e.message || e); btnVR.disabled = true; }
-};
+}
 checkVR();
-const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
+// ───── Installed app (the Meta Horizon Store build): launched from its icon, it goes straight into VR with the last role ─────
+G.pwa = new URLSearchParams(location.search).get('source') === 'pwa' || (matchMedia?.('(display-mode: standalone)').matches ?? false);
+if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+async function autoLaunch() {
+  if (!G.pwa || !navigator.xr) return;
+  try { if (!(await navigator.xr.isSessionSupported('immersive-vr'))) return; } catch (e) { return; }
+  setMode('round'); enterVR();   // the icon tap is the user gesture the session needs
+}
+// With no 2D page to come back to, the installed app offers the next round inside the headset: A plays again, B swaps roles, X or Y leaves VR
+function vrMenu() {
+  const ax = G.testAxes || gamepadAxes(); const other = G.role === 'pigeon' ? 'cat' : 'pigeon';
+  hudPanel.visible = true; drawHUDLines(G.winner || 'Pigeons vs Cat', `A  play again as the ${G.role}`, `B  play as the ${other}   ·   X or Y  leave VR`, true);
+  const pressed = ax.yes || ax.no || ax.skip;
+  if (pressed && !G.menuHeld) { if (ax.yes) startRound(true); else if (ax.no) { setRole(other); startRound(true); } else renderer.xr.getSession()?.end(); }
+  G.menuHeld = pressed;
+}
+const boot = (d) => { setRole((d?.role || localStorage.getItem('pvc-role')) === 'cat' ? 'cat' : 'pigeon'); autoLaunch(); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
 window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman, startTraining, COURSES, startTuner, TUNER, loadTuning, resetTuning, CFG_DEFAULTS, catchPigeon, say };
 </script>

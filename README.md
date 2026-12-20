@@ -57,6 +57,25 @@ On the start card, type a name, press **Host a room** and send friends the 4-let
 
 There is no game server. The host's browser runs the world and relays state over WebRTC; the only outside piece is the public PeerJS signalling service, which pairs browsers up. To use your own, run `npx peerjs --port 9000 --path /pvc` somewhere reachable and open the game with `?peer=yourhost:9000/pvc`. Players behind strict NATs may fail to connect (no TURN relay is configured). Use the GitHub Pages link for multiplayer: the microphone and the signalling socket are not available inside the claude.ai artifact frame.
 
+## Meta Horizon Store
+
+The game ships to the Store as an immersive Progressive Web App: a signed Android package that wraps this site. The repo already has the pieces the packager needs: `manifest.webmanifest`, `sw.js`, the icons, and an asset-links template. Launched from its icon, the installed app goes straight into VR with your last role, and after each round a menu in the headset offers the next one (A plays again, B swaps roles, X or Y leaves VR).
+
+1. Create a verified developer organisation at developers.meta.com and an app of type Meta Horizon Store.
+2. Package the site (Node 18 or later):
+   ```
+   npm i -g @meta-quest/bubblewrap-cli
+   bubblewrap init --manifest https://geoff-gpsoft.github.io/pigeons-vs-cat/manifest.webmanifest --metaquest
+   bubblewrap build
+   bubblewrap fingerprint list
+   ```
+   Choose the immersive app mode when asked. Keep the signing key it creates: every update must be signed with it.
+3. Put the SHA-256 fingerprint from the last command, and the package name you chose, into `.well-known/assetlinks.json`, and serve that file at the root of the origin: `https://geoff-gpsoft.github.io/.well-known/assetlinks.json`. A project site cannot serve the origin root, so either create a repository named `geoff-gpsoft.github.io` holding just that file, or give this repo a custom domain. An immersive PWA refuses to launch until this check passes.
+4. Upload the APK from `bubblewrap build` in the Developer Dashboard (or with `ovr-platform-util`) to an ALPHA channel, install it on the headset from the Store's library, and play a round.
+5. Fill in the store listing, age rating, and a privacy policy that covers the microphone (voice chat is sent peer to peer and never stored), pass the Virtual Reality Checks in the dashboard, then submit to the STORE channel.
+
+Gameplay updates ship by pushing to this site; only a change to icons, permissions or the manifest needs a new package. Before submitting, replace the public PeerJS signalling service with your own PeerServer plus a TURN relay, since reviewers test multiplayer from arbitrary networks.
+
 ## Develop
 
 Everything is in `index.html`: one unbundled ES module using Three.js from a CDN.
