@@ -18,7 +18,7 @@ On a desktop browser, press **Play on desktop**.
 | Glide | Arms out wide and level; wider is more lift | Hold Shift |
 | Free look | Right stick (airborne it never changes course) | Hold right mouse button |
 | Walk | Left stick | WASD |
-| Peck | Right trigger: your head goes down to the pavement for a moment and you eat the crumb in front of your beak. You see nothing but paving while it is down, so flocks need a lookout. Three crumbs fill the poop meter | F |
+| Peck | Look down at the crumb and pull the right trigger. A peck only works while your head is down, so while you eat you cannot watch the square: flocks need a lookout. Three crumbs fill the poop meter | Look down and press F |
 | Bombs away | Left trigger or X/A | Left click or E |
 
 You can land on everything: fountain rims, lamp tops, the lions, Nelson's hat, benches, window ledges, roofs.
@@ -69,7 +69,7 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] VR cat: Gorilla Tag paw locomotion, climbing by grabbing, paw-swipe catches
 - [x] AI cat climbs walls and posts, leaps onto perches, gives up on what it cannot reach
 - [x] A crowd of people who stroll, jog, sit on the benches and chat; they block pigeons' line of sight, and the cat stalks in behind them
-- [x] Pecking is a deliberate head-down action: trigger or F to eat the crumb in front of you, blind for a moment
+- [x] Pecking: look down at a crumb and pull the trigger (or F); it only works with your head down
 - [ ] Multiplayer: shared positions and game state over WebRTC
 - [ ] Proximity voice chat with distance falloff
 - [ ] Cosmetics

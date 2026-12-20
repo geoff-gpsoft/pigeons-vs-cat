@@ -90,7 +90,7 @@ const CFG = {
   flapLift: 2.6, flapThrust: 2.8, flapMinStrength: 0.55, flapMaxStrength: 1.5, bankRate: 2.2,
   flyGravity: 6.0, vertDrag: 1.1, flyDrag: 0.25, glideDrag: 0.06, glideLift: 5.2, maxSpeed: 12, maxClimb: 4.5, yawRate: 2.1, pitchRate: 3.0, hoverSpeed: 1.0,
   walk: 1.6,
-  peckTime: 0.75, peckDip: 0.24, peckReach: 0.55,   // a peck is a deliberate head-down moment: you eat, and you see nothing but pavement
+  peckTime: 0.35, peckLookDown: 0.5, peckReach: 0.55,   // a peck only works while you are looking down (gaze more than ~30° below level), and it takes a beat
   poopPerCrumb: 34, poopGravity: 9.0, poopDrag: 0.12, poopStun: 2.5, poopHitBonus: 5,
   catWalk: 3.0, catCreep: 1.9, catStalk: 1.2, pounceRange: 2.2, catPounce: 6.0, pounceHop: 2.4, pounceTime: 1.0, pounceCooldown: 1.4,
   // player cat parkour: momentum, charged leaps aimed by gaze, wall-runs, mantles, wall kicks and pole climbing on a grip budget
@@ -443,9 +443,7 @@ let snapCool = 0;
 const hud = document.getElementById('hud'), msg = document.getElementById('msg');
 const hudCanvas = document.createElement('canvas'); hudCanvas.width = 512; hudCanvas.height = 128;
 const hudTex = new THREE.CanvasTexture(hudCanvas); const hudPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false }));
-// the peck veil: the edges of your sight close in while your head is down in the crumbs
-const peckVeil = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); const g = x.createRadialGradient(128, 128, 30, 128, 128, 128); g.addColorStop(0, 'rgba(20,14,8,0)'); g.addColorStop(0.55, 'rgba(20,14,8,0.75)'); g.addColorStop(1, 'rgba(20,14,8,1)'); x.fillStyle = g; x.fillRect(0, 0, 256, 256);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false, depthWrite: false, opacity: 0 })); m.position.set(0, 0, -0.6); m.renderOrder = 998; m.visible = false; camera.add(m); return m; })();
+// (no veil: a peck only happens while you are already looking down, so your own head does the hiding)
 hudPanel.position.set(0, -0.19, -0.5); hudPanel.renderOrder = 999; camera.add(hudPanel); hudPanel.visible = false;
 // Bombsight: a straight-down camera from the pigeon's belly, shown in a small window at the bottom right while a bomb is ready
 const sightRT = new THREE.WebGLRenderTarget(256, 256); const sightCam = new THREE.PerspectiveCamera(80, 1, 0.05, 200); sightCam.rotation.order = 'YXZ';
@@ -474,7 +472,7 @@ function drawHUD() {
   const perched = G.role === 'pigeon' && G.me?.grounded && G.me.support > 0.3 ? `   Perched ${G.me.support.toFixed(1)} m` : (G.role === 'cat' && G.cat && G.cat.grip < CFG.grip - 0.1 ? `   Grip ${'▮'.repeat(Math.ceil(G.cat.grip / CFG.grip * 6))}${'▯'.repeat(6 - Math.ceil(G.cat.grip / CFG.grip * 6))}` : '');
   const line2 = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${perched}${G.vrMsg && msgTimer > 0 ? '   ' + G.vrMsg : ''}`;
   const poop = G.role === 'pigeon' ? Math.min(100, G.me?.poop || 0) : 0; const ready = poop >= 100;
-  hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ').slice(0, 2).join(' · ')}` + (G.role === 'pigeon' ? `<br><span style="display:inline-block;width:120px;height:10px;border:1px solid #fff8;border-radius:5px;vertical-align:middle;overflow:hidden"><span style="display:block;height:100%;width:${poop}%;background:${ready ? '#ffd166' : '#d9c7a0'}"></span></span> ${ready ? 'Bombs away: click / E' : 'poop · F pecks'}` : '');
+  hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ').slice(0, 2).join(' · ')}` + (G.role === 'pigeon' ? `<br><span style="display:inline-block;width:120px;height:10px;border:1px solid #fff8;border-radius:5px;vertical-align:middle;overflow:hidden"><span style="display:block;height:100%;width:${poop}%;background:${ready ? '#ffd166' : '#d9c7a0'}"></span></span> ${ready ? 'Bombs away: click / E' : 'poop · look down + F to peck'}` : '');
   const c = hudCanvas.getContext('2d'); c.clearRect(0, 0, 512, 128);
   c.fillStyle = 'rgba(0,0,0,0.45)'; c.beginPath(); c.roundRect(0, 0, 512, 128, 24); c.fill();
   c.fillStyle = '#fff'; c.font = 'bold 40px system-ui'; c.fillText(line1, 20, 52); c.font = '34px system-ui'; c.fillStyle = msgTimer > 0 ? '#ffd166' : '#cfd6e6'; c.fillText(line2, 20, 104);
@@ -679,7 +677,7 @@ function updatePlayerPigeon(dt) {
     me.pos.addScaledVector(me.vel, dt);
   } else {
     me.state = 'ground'; me.vel.set(0, 0, 0);
-    if (me.peckT > 0) { walkX = walkZ = 0; stroke = null; }
+    if (me.peckT > 0) { stroke = null; }
     if (walkX || walkZ) { const fwd = tmpV2.set(gx, 0, gz); const right = new THREE.Vector3(-fwd.z, 0, fwd.x); me.pos.addScaledVector(fwd, -walkZ * CFG.walk * dt).addScaledVector(right, walkX * CFG.walk * dt); }
   }
   if (me.pos.y > 60) { me.pos.y = 60; me.vel.y = Math.min(me.vel.y, 0); }
@@ -702,22 +700,22 @@ function updatePlayerPigeon(dt) {
     else { me.state = 'fly'; me.grounded = false; me.courseRef = rig.rotation.y; freeLook.yaw = 0; freeLook.pitch = 0; me.vel.set(gx * 1.2, 0, gz * 1.2); me.turnVel = 0; } // walked off an edge
   }
   rig.position.copy(me.pos);
-  // peck: a trigger action. The head goes down to the pavement for a moment (you cannot see the square while it is down),
-  // and a crumb within reach of the beak is eaten at the bottom of the dip. Pecking is the vulnerable moment.
+  // peck: a trigger action, and only while you are actually looking down at the pavement. Nothing moves your view for you:
+  // the vulnerable moment is the one you choose, head down, eyes off the square. A crumb within reach of the beak is eaten.
   let wantPeck = false;
   if (G.inVR) { const ax = gamepadAxes(); wantPeck = ax.trig && !me.peckHeld; me.peckHeld = ax.trig; }
   else { wantPeck = keys.KeyF && !me.fHeld; me.fHeld = !!keys.KeyF; }
-  if (wantPeck && !flying && me.grounded && !(me.peckT > 0)) { me.peckT = CFG.peckTime; me.peckAte = false; SFX.peck(); }
-  let dipK = 0;
-  if (me.peckT > 0) {
-    me.peckT -= dt; const prog = 1 - Math.max(0, me.peckT) / CFG.peckTime; dipK = Math.sin(Math.PI * Math.min(1, prog));
-    if (prog >= 0.5 && !me.peckAte) { me.peckAte = true; const bx = me.pos.x + gx * 0.15, bz = me.pos.z + gz * 0.15; let best = null, bd = CFG.peckReach;
+  const gaze = lookDir(); me.lookingDown = gaze.y < -CFG.peckLookDown;
+  if (me.peckT > 0) me.peckT -= dt;
+  if (wantPeck && !flying && me.grounded && !(me.peckT > 0)) {
+    if (!me.lookingDown) { say('Look down to peck.', 0.9); }
+    else {
+      me.peckT = CFG.peckTime; SFX.peck();
+      const hx = gaze.x, hz = gaze.z, hl = Math.hypot(hx, hz) || 1; const bx = me.pos.x + hx / hl * 0.15, bz = me.pos.z + hz / hl * 0.15; let best = null, bd = CFG.peckReach;
       for (const f of G.food) if (!f.taken && Math.abs(f.pos.y - me.pos.y) < 0.5) { const d = Math.hypot(f.pos.x - bx, f.pos.z - bz); if (d < bd) { bd = d; best = f; } }
       if (best) { best.taken = true; best.mesh.visible = false; G.score++; me.food++; me.poop = Math.min(100, (me.poop || 0) + CFG.poopPerCrumb); SFX.eat(); say(me.poop >= 100 ? 'Bomb ready!' : `+1 crumb (${G.score})`, 1); const f = best; setTimeout(() => respawnFood(f), 9000); }
     }
   }
-  me.dipK = dipK; rig.position.y -= dipK * CFG.peckDip; rig.position.x += gx * dipK * 0.08; rig.position.z += gz * dipK * 0.08;
-  peckVeil.visible = dipK > 0.02; peckVeil.material.opacity = Math.min(1, dipK * 1.3);
   // bombs away
   let wantPoop = false;
   if (G.inVR) { const ax = gamepadAxes(); wantPoop = ax.poop && !me.poopHeld; me.poopHeld = ax.poop; }
@@ -1163,7 +1161,7 @@ function tick(dt) {
   if (G.role === 'pigeon') { updatePlayerPigeon(dt); updateAICat(dt); } else { updatePlayerCat(dt); }
   for (const p of G.pigeons) if (!p.isPlayer) updateAIPigeon(p, dt);
   updatePoops(dt);
-  if (!G.inVR) { camera.rotation.set(mouse.pitch - (G.role === 'pigeon' ? (G.me?.dipK || 0) * 1.25 : 0), 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
+  if (!G.inVR) { camera.rotation.set(mouse.pitch, 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
   // crumbs bob a little so they are easy to spot from the air
   for (const f of G.food) if (!f.taken) f.mesh.rotation.y += dt * 0.6;
   updateHumans(dt); updateFeathers(dt);
@@ -1186,7 +1184,7 @@ renderer.setAnimationLoop(() => {
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
-  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. Right trigger pecks: your head goes down for a moment and you eat the crumb in front of you, but you see nothing while it is down, so keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk, <code>F</code> to peck a crumb in front of you (head down, eyes on the pavement). Click the game to capture the mouse.'
+  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk, look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
   : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
