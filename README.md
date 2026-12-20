@@ -13,9 +13,9 @@ On a desktop browser, press **Play on desktop**.
 
 | Action | VR | Desktop |
 |---|---|---|
-| Flap | Swing both arms down. Tilt hands forward for forward thrust, level to hover, back to fly backward. Stroke harder on one side to bank. | Space. Hold S for a backward stroke, X to hover, A/D to bank |
+| Flap | Swing both arms down: a couple of strokes gets you up and going. A natural stroke flies forward; tilt your hands well back to hover or fly backward. Stroke harder on one side to bank. | Space. Hold S for a backward stroke, X to hover, A/D to bank |
 | Steer | Once you have airspeed you fly where you look: turn your head, look up to climb, down to dive | Mouse |
-| Glide | Arms out wide and level; wider is more lift | Hold Shift |
+| Glide | Arms out: a gentle sink, you fly where you look. Look down to dive for speed, up to trade speed for height. Drop a hand to bank that way, and the turn holds while you hold it. Flap now and then to keep height. | Hold Shift; A/D bank |
 | Free look | Right stick (airborne it never changes course) | Hold right mouse button |
 | Hop | Push the left stick: one push, one hop. Flick the right stick for a hop-turn. Pigeons are not built for walking | WASD, one press per hop |
 | Peck | Look down at the crumb and pull the right trigger. A peck only works while your head is down, so while you eat you cannot watch the square: flocks need a lookout. Three crumbs fill the poop meter | Look down and press F |
@@ -70,6 +70,8 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] AI cat climbs walls and posts, leaps onto perches, gives up on what it cannot reach
 - [x] A crowd of people who stroll, jog, sit on the benches and chat; they block pigeons' line of sight, and the cat stalks in behind them
 - [x] Pecking: look down at a crumb and pull the trigger (or F); it only works with your head down
+- [x] Easier flight: fewer, stronger flaps, a real glide with dives, pull-ups and hand-banking that carves a turn
+- [x] Training mode: a step-by-step course for each role (take off, climb, forward flight, glide, carve, bank left and right, dive, pull up, hover, fly backward, perch, hop, peck; walk, run, stalk, leap, jump onto things, climb, get up high, catch) with live flight numbers on the HUD
 - [x] Proper pigeon, cat and people models: smooth painted bodies, six feral plumages with wing bars and neck sheen, wings that fold along the flank, a tabby cat with a walking gait, crouch, leap stretch, swishing tail and ears that flatten
 - [x] People with faces, hair, hats, beards, scarves and backpacks in different heights and builds; proper walk and jog cycles, elbows, hands in laps when sitting
 - [ ] Multiplayer: shared positions and game state over WebRTC

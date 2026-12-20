@@ -18,6 +18,9 @@
   .role.sel { border-color: #ffd166; background: rgba(255,209,102,.12); }
   .role b { display: block; font-size: 18px; margin-bottom: 4px; }
   .role span { font-size: 13px; color: #b9c3dd; line-height: 1.35; }
+  .modes { display: flex; gap: 8px; margin-bottom: 16px; }
+  .mode { flex: 1; text-align: center; cursor: pointer; border: 2px solid rgba(255,255,255,.15); border-radius: 10px; padding: 8px 10px; font-size: 14px; color: #b9c3dd; background: rgba(255,255,255,.04); }
+  .mode.sel { border-color: #ffd166; color: #fff; background: rgba(255,209,102,.12); }
   .btns { display: flex; gap: 10px; flex-wrap: wrap; }
   button { cursor: pointer; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 15px; font-weight: 600; }
   #btnVR { background: #ffd166; color: #1a1400; }
@@ -46,6 +49,10 @@
     <div class="roles">
       <div class="role sel" id="rolePigeon"><b>🕊️ Pigeon</b><span>Flap your arms to fly. Eat crumbs for points. Watch the flock: when they scatter, something is coming.</span></div>
       <div class="role" id="roleCat"><b>🐈 Cat</b><span>Stalk from behind the lions, pounce when a pigeon has its head down, and parkour up the lamp posts and ledges after the ones that fly off.</span></div>
+    </div>
+    <div class="modes">
+      <div class="mode sel" id="modeRound">Round · 3 minutes, last pigeon standing</div>
+      <div class="mode" id="modeTrain">Training · step through every move, no clock</div>
     </div>
     <div class="btns">
       <button id="btnVR" disabled>Checking VR…</button>
@@ -83,12 +90,12 @@ const CFG = {
   gravity: 7.0,
   // flight: you fly where you look. Heading chases your gaze at a limited rate; flaps add speed; gravity along the heading
   // speeds dives and drains climbs; not flapping drops the nose, gliding (arms out) drops it less.
-  // Flight. Each flap is a stroke: it always lifts; the controllers' tilt sets the horizontal part (leading edge tilted
-  // forward = forward thrust, level = hover, tilted back = backward); stroke speed sets strength; a harder stroke on one
-  // side banks you the other way. Once you have airspeed your heading chases your gaze at a limited rate and looking up or
-  // down climbs or dives. Arms out wide glide: more lift, less drag, the wider the better.
-  flapLift: 2.6, flapThrust: 2.8, flapMinStrength: 0.55, flapMaxStrength: 1.5, bankRate: 2.2,
-  flyGravity: 6.0, vertDrag: 1.1, flyDrag: 0.25, glideDrag: 0.06, glideLift: 5.2, maxSpeed: 12, maxClimb: 4.5, yawRate: 2.1, pitchRate: 3.0, hoverSpeed: 1.0,
+  // Flight. Each flap is a stroke: it always lifts; the controllers' tilt sets the horizontal part (a natural stroke goes
+  // forward, leading edge tilted well back = backward, in between = hover); stroke speed sets strength; a harder stroke on
+  // one side banks you the other way. Your heading chases your gaze and looking up or down climbs or dives. Arms out glide:
+  // the sink is gentle, a dropped hand banks you that way, looking down dives for speed. Flap now and then to keep height.
+  flapLift: 3.2, flapThrust: 3.2, flapMinStrength: 0.7, flapMaxStrength: 1.5, bankRate: 1.8, flapDown: 0.4, flapScale: 1.5, flapGate: 0.3,
+  flyGravity: 4.5, vertDrag: 0.9, flyDrag: 0.2, glideDrag: 0.05, glideLift: 3.6, glideSink: 1.0, glideSpread: 0.5, glideFull: 0.9, glideBank: 1.5, maxSpeed: 13, maxClimb: 4.5, yawRate: 2.6, pitchRate: 3.0, hoverSpeed: 0.5,
   hopSpeed: 0.75, hopUp: 1.3,   // on foot a pigeon hops: each stick push (or key press) is one hop, so you hop, and hop, and hop
   peckTime: 0.35, peckLookDown: 0.5, peckReach: 0.55,   // a peck only works while you are looking down (gaze more than ~30° below level), and it takes a beat
   poopPerCrumb: 34, poopGravity: 9.0, poopDrag: 0.12, poopStun: 2.5, poopHitBonus: 5,
@@ -605,12 +612,12 @@ function buildHandVisuals() {
   }
 }
 function gamepadAxes() {
-  const s = renderer.xr.getSession(); const out = { lx: 0, ly: 0, rx: 0, ry: 0, trig: false, btnA: false, poop: false };
+  const s = renderer.xr.getSession(); const out = { lx: 0, ly: 0, rx: 0, ry: 0, trig: false, btnA: false, poop: false, skip: false };
   if (!s) return out;
   for (const src of s.inputSources) {
     const gp = src.gamepad; if (!gp) continue; const ax = gp.axes; const x = ax[2] ?? ax[0] ?? 0, y = ax[3] ?? ax[1] ?? 0;
     const face = gp.buttons[4]?.pressed || gp.buttons[5]?.pressed;
-    if (src.handedness === 'left') { out.lx = x; out.ly = y; out.poop = out.poop || gp.buttons[0]?.pressed || face; } else { out.rx = x; out.ry = y; out.trig = out.trig || (gp.buttons[0]?.pressed) || (gp.buttons[1]?.pressed); out.btnA = out.btnA || face; out.poop = out.poop || face; }
+    if (src.handedness === 'left') { out.lx = x; out.ly = y; out.poop = out.poop || gp.buttons[0]?.pressed || face; out.skip = out.skip || face; } else { out.rx = x; out.ry = y; out.trig = out.trig || (gp.buttons[0]?.pressed) || (gp.buttons[1]?.pressed); out.btnA = out.btnA || face; out.poop = out.poop || face; }
   }
   return out;
 }
@@ -618,10 +625,10 @@ let snapCool = 0;
 
 // ───────────────────────────── HUD (DOM + in-VR panel) ─────────────────────────────
 const hud = document.getElementById('hud'), msg = document.getElementById('msg');
-const hudCanvas = document.createElement('canvas'); hudCanvas.width = 512; hudCanvas.height = 128;
-const hudTex = new THREE.CanvasTexture(hudCanvas); const hudPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false }));
+const hudCanvas = document.createElement('canvas'); hudCanvas.width = 512; hudCanvas.height = 176;
+const hudTex = new THREE.CanvasTexture(hudCanvas); const hudPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.124), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false }));
 // (no veil: a peck only happens while you are already looking down, so your own head does the hiding)
-hudPanel.position.set(0, -0.19, -0.5); hudPanel.renderOrder = 999; camera.add(hudPanel); hudPanel.visible = false;
+hudPanel.position.set(0, -0.2, -0.5); hudPanel.renderOrder = 999; camera.add(hudPanel); hudPanel.visible = false;
 // Bombsight: a straight-down camera from the pigeon's belly, shown in a small window at the bottom right while a bomb is ready
 const sightRT = new THREE.WebGLRenderTarget(256, 256); const sightCam = new THREE.PerspectiveCamera(80, 1, 0.05, 200); sightCam.rotation.order = 'YXZ';
 const sightPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.21), new THREE.MeshBasicMaterial({ map: sightRT.texture, depthTest: false }));
@@ -645,16 +652,88 @@ let msgTimer = 0;
 function say(text, secs = 2.2) { msg.textContent = text; msg.style.opacity = 1; msgTimer = secs; G.vrMsg = text; }
 function drawHUD() {
   const left = Math.max(0, Math.ceil(G.left)); const alive = G.pigeons.filter(p => p.alive).length;
+  if (G.train) { const t = G.train, st = t.steps[t.i]; const pr = st.progress ? ` ${Math.round(st.progress(t.s) * 100)}%` : ''; drawHUDLines(`${t.i + 1}/${t.steps.length} ${st.title}${pr}`, st.hint, telemetry(), t.doneT > 0); return; }
   const line1 = G.role === 'pigeon' ? `Crumbs ${G.score}   Pigeons left ${alive}` : `Caught ${G.cat.caught}   Pigeons left ${alive}`;
   const perched = G.role === 'pigeon' && G.me?.grounded && G.me.support > 0.3 ? `   Perched ${G.me.support.toFixed(1)} m` : (G.role === 'cat' && G.cat && G.cat.grip < CFG.grip - 0.1 ? `   Grip ${'▮'.repeat(Math.ceil(G.cat.grip / CFG.grip * 6))}${'▯'.repeat(6 - Math.ceil(G.cat.grip / CFG.grip * 6))}` : '');
   const line2 = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${perched}${G.vrMsg && msgTimer > 0 ? '   ' + G.vrMsg : ''}`;
   const poop = G.role === 'pigeon' ? Math.min(100, G.me?.poop || 0) : 0; const ready = poop >= 100;
   hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ').slice(0, 2).join(' · ')}` + (G.role === 'pigeon' ? `<br><span style="display:inline-block;width:120px;height:10px;border:1px solid #fff8;border-radius:5px;vertical-align:middle;overflow:hidden"><span style="display:block;height:100%;width:${poop}%;background:${ready ? '#ffd166' : '#d9c7a0'}"></span></span> ${ready ? 'Bombs away: click / E' : 'poop · look down + F to peck'}` : '');
-  const c = hudCanvas.getContext('2d'); c.clearRect(0, 0, 512, 128);
+  const c = hudCanvas.getContext('2d'); c.clearRect(0, 0, 512, 176);
   c.fillStyle = 'rgba(0,0,0,0.45)'; c.beginPath(); c.roundRect(0, 0, 512, 128, 24); c.fill();
   c.fillStyle = '#fff'; c.font = 'bold 40px system-ui'; c.fillText(line1, 20, 52); c.font = '34px system-ui'; c.fillStyle = msgTimer > 0 ? '#ffd166' : '#cfd6e6'; c.fillText(line2, 20, 104);
   if (G.role === 'pigeon') { c.fillStyle = 'rgba(255,255,255,0.25)'; c.beginPath(); c.roundRect(392, 24, 100, 16, 8); c.fill(); c.fillStyle = ready ? '#ffd166' : '#d9c7a0'; c.beginPath(); c.roundRect(392, 24, poop, 16, 8); c.fill(); c.font = '20px system-ui'; c.fillStyle = ready ? '#ffd166' : '#cfd6e6'; c.fillText(ready ? 'BOMB READY' : 'poop', 392, 62); }
   hudTex.needsUpdate = true;
+}
+// training HUD: step, instruction (wrapped), live numbers
+function drawHUDLines(l1, l2, l3, gold) {
+  hud.innerHTML = `<b>${l1}</b><br>${l2}<br><span style="font-family:ui-monospace,monospace;font-size:13px;color:#cfd6e6">${l3}</span><br><span style="font-size:12px;color:#9aa5c0">N / left X·Y button: skip step</span>`;
+  const c = hudCanvas.getContext('2d'); c.clearRect(0, 0, 512, 176); c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.roundRect(0, 0, 512, 176, 24); c.fill();
+  c.fillStyle = gold ? '#ffd166' : '#fff'; c.font = 'bold 30px system-ui'; c.fillText(l1, 18, 40);
+  c.fillStyle = '#ffd166'; c.font = '20px system-ui'; const words = l2.split(' '); let line = '', y = 74; for (const w of words) { const test = line ? line + ' ' + w : w; if (c.measureText(test).width > 476 && line) { c.fillText(line, 18, y); y += 26; line = w; if (y > 126) break; } else line = test; } if (y <= 126) c.fillText(line, 18, y);
+  c.fillStyle = '#cfd6e6'; c.font = '19px ui-monospace, monospace'; c.fillText(l3, 18, 160); hudTex.needsUpdate = true;
+}
+
+// ───────────────────────────── Training course ─────────────────────────────
+// A step-by-step course for each role, with no clock and no cat to worry about (as a pigeon). Each step names a move, says
+// how to do it, and is ticked off when the telemetry shows you did it. The HUD shows live numbers so the feel can be tuned.
+const COURSES = {
+  pigeon: [
+    { title: 'Take off', hint: 'Swing both arms down to flap (desktop: Space). Get 2 m off the ground.', done: (me, s) => me.state === 'fly' && me.pos.y > s.y0 + 2 },
+    { title: 'Climb', hint: 'Keep flapping, looking a little up. Reach 8 m.', done: me => me.pos.y > 8 },
+    { title: 'Forward flight', hint: 'Flap with your hands tilted forward and look ahead. Hold 7 m/s for 2 s.', done: (me, s, dt) => { const hs = Math.hypot(me.vel.x, me.vel.z); s.acc = hs > 7 && me.state === 'fly' ? (s.acc || 0) + dt : 0; return s.acc > 2; }, progress: s => Math.min(1, (s.acc || 0) / 2) },
+    { title: 'Glide', hint: 'Arms out, no flapping (desktop: hold Shift). Glide for 4 s without touching down.', done: (me, s, dt) => { s.acc = me.state === 'fly' && me.glideNow > 0.6 && G.time - (me.lastStrokeT || -9) > 0.6 ? (s.acc || 0) + dt : 0; return s.acc > 4; }, progress: s => Math.min(1, (s.acc || 0) / 4) },
+    { title: 'Carve a turn', hint: 'While flying, turn your head and let the course follow it. Turn through 120°.', done: (me, s) => s.turned > 2.1, progress: s => Math.min(1, (s.turned || 0) / 2.1) },
+    { title: 'Bank left', hint: 'Gliding, drop your left hand (desktop: Shift + A). Turn 60° to the left.', done: (me, s) => (s.bankL || 0) > 1.05, progress: s => Math.min(1, (s.bankL || 0) / 1.05) },
+    { title: 'Bank right', hint: 'Gliding, drop your right hand (desktop: Shift + D). Turn 60° to the right.', done: (me, s) => (s.bankR || 0) > 1.05, progress: s => Math.min(1, (s.bankR || 0) / 1.05) },
+    { title: 'Dive', hint: 'Get some height, then glide and look well down. Reach a sink of 3.5 m/s with speed.', done: me => me.state === 'fly' && me.vel.y < -3.5 && Math.hypot(me.vel.x, me.vel.z) > 5 },
+    { title: 'Pull up', hint: 'Gliding with speed, look up: trade speed for 2 m of height without a flap.', done: (me, s, dt) => { const ok = me.state === 'fly' && me.glideNow > 0.5 && G.time - (me.lastStrokeT || -9) > 1 && me.vel.y > 0.3; s.acc = ok ? (s.acc || 0) + me.vel.y * dt : 0; return s.acc > 2; }, progress: s => Math.min(1, (s.acc || 0) / 2) },
+    { title: 'Hover', hint: 'Tilt your hands well back as you stroke (desktop: X + Space). Stay up for 3 s under 1.5 m/s.', done: (me, s, dt) => { s.acc = me.state === 'fly' && me.pos.y > 1 && Math.hypot(me.vel.x, me.vel.z) < 1.5 ? (s.acc || 0) + dt : 0; return s.acc > 3; }, progress: s => Math.min(1, (s.acc || 0) / 3) },
+    { title: 'Fly backward', hint: 'Tilt your hands right back and stroke (desktop: S + Space). Fly away from where you look, 2 m/s for 1.5 s.', done: (me, s, dt) => { const l = lookDir(); const back = me.vel.x * l.x + me.vel.z * l.z < 0; s.acc = me.state === 'fly' && back && Math.hypot(me.vel.x, me.vel.z) > 2 ? (s.acc || 0) + dt : 0; return s.acc > 1.5; }, progress: s => Math.min(1, (s.acc || 0) / 1.5) },
+    { title: 'Perch', hint: 'Glide in and land on something above the ground: a lamp, the fountain rim, a lion.', done: me => me.grounded && me.support > 0.5 },
+    { title: 'Hop', hint: 'Back on the ground, push the stick (desktop: W) once per hop. Hop five times.', done: (me, s) => (s.hops || 0) >= 5, progress: s => Math.min(1, (s.hops || 0) / 5) },
+    { title: 'Peck', hint: 'Find a crumb, look down at it and pull the trigger (desktop: F).', done: (me, s) => G.score > s.score0 },
+    { title: 'Course complete', hint: 'That is the lot. Press the skip button to run it again.', done: () => false },
+  ],
+  cat: [
+    { title: 'Walk', hint: 'VR: push the ground behind you with a paw. Desktop: WASD. Cover 8 m.', done: (me, s) => (s.dist || 0) > 8, progress: s => Math.min(1, (s.dist || 0) / 8) },
+    { title: 'Run', hint: 'Push faster, hand over hand. Hold 4 m/s for 2 s.', done: (me, s, dt) => { s.acc = me.grounded && me.speedNow > 4 ? (s.acc || 0) + dt : 0; return s.acc > 2; }, progress: s => Math.min(1, (s.acc || 0) / 2) },
+    { title: 'Stalk', hint: 'Creep: small, slow pushes (desktop: hold the pounce button while moving). Cover 5 m under 1.8 m/s.', done: (me, s) => (s.creep || 0) > 5, progress: s => Math.min(1, (s.creep || 0) / 5) },
+    { title: 'Leap', hint: 'Slam the ground down hard and let go (desktop: hold and release Space). Launch upward at 3 m/s.', done: me => !me.grounded && me.vel.y > 3 },
+    { title: 'Jump onto something', hint: 'Leap onto a bench, a step or the fountain rim and land on it.', done: me => me.grounded && me.support > 0.4 },
+    { title: 'Climb', hint: 'Grab a lamp post or a wall and drag yourself up (desktop: run into a lamp post). Get 2 m up.', done: me => me.pos.y > 2 },
+    { title: 'Get up high', hint: 'Find a way onto a ledge or roof 4 m up: climb, wall-run, mantle.', done: me => me.grounded && me.support > 4 },
+    { title: 'Catch a pigeon', hint: 'Stalk the flock, close in behind cover, and swipe or pounce.', done: (me, s) => me.caught > s.caught0 },
+    { title: 'Course complete', hint: 'That is the lot. Press the skip button to run it again.', done: () => false },
+  ],
+};
+function startTraining() {
+  G.train = { steps: COURSES[G.role], i: -1, s: null, doneT: 0 };
+  trainStep(0);
+}
+function trainStep(i) {
+  const t = G.train; const me = G.me; t.i = i % t.steps.length; t.doneT = 0;
+  t.s = { y0: me.pos.y, score0: G.score, caught0: me.caught || 0, hops: 0, turned: 0, bankL: 0, bankR: 0, dist: 0, creep: 0, acc: 0, heading: Math.atan2(-me.vel.x, -me.vel.z), lastPos: me.pos.clone(), wasHopping: false };
+  say(`${t.i + 1}/${t.steps.length} ${t.steps[t.i].title}: ${t.steps[t.i].hint}`, 9);
+}
+function updateTraining(dt) {
+  const t = G.train; if (!t) return; const me = G.me, s = t.s, step = t.steps[t.i];
+  // bookkeeping the steps read: heading turned while flying, split by bank input; hops; ground distance by speed
+  if (G.role === 'pigeon') {
+    if (me.state === 'fly') { const hs = Math.hypot(me.vel.x, me.vel.z); if (hs > 1) { const h = Math.atan2(-me.vel.x, -me.vel.z); const d = wrapAngle(h - s.heading); s.heading = h; s.turned += Math.abs(d); if (me.bankNow > 0.2 && d > 0) s.bankL += d; if (me.bankNow < -0.2 && d < 0) s.bankR -= d; } }
+    if (me.hopping && !s.wasHopping) s.hops++; s.wasHopping = me.hopping;
+  } else {
+    const d = Math.hypot(me.pos.x - s.lastPos.x, me.pos.z - s.lastPos.z); s.lastPos.copy(me.pos);
+    if (me.grounded && d < 0.5) { s.dist += d; const sp = d / Math.max(dt, 1e-3); if (sp > 0.2 && sp < 1.8) s.creep += d; }
+  }
+  // skip: N on the keyboard, a left face button in VR
+  const skip = G.inVR ? gamepadAxes().skip : !!keys.KeyN; if (skip && !t.skipHeld) { trainStep(t.i + 1); t.skipHeld = true; return; } t.skipHeld = skip;
+  if (t.doneT > 0) { t.doneT -= dt; if (t.doneT <= 0) trainStep(t.i + 1); return; }
+  if (step.done(me, s, dt)) { t.doneT = 1.4; SFX.eat(); say(`✓ ${step.title}`, 1.4); }
+}
+function telemetry() {
+  const me = G.me; if (!me) return '';
+  if (G.role === 'pigeon') { const hs = Math.hypot(me.vel.x, me.vel.z); const st = me.lastStroke; return `alt ${me.pos.y.toFixed(1)}  spd ${hs.toFixed(1)}  vert ${(me.vel.y >= 0 ? '+' : '') + me.vel.y.toFixed(1)}  glide ${Math.round((me.glideNow || 0) * 100)}%  bank ${(me.bankNow || 0).toFixed(1)}` + (st ? `  stroke ${st.strength.toFixed(1)} fwd ${st.fwd.toFixed(1)}` : ''); }
+  return `spd ${(me.speedNow || 0).toFixed(1)}  h ${me.pos.y.toFixed(1)}  vert ${(me.vel.y >= 0 ? '+' : '') + me.vel.y.toFixed(1)}  grip ${me.grip.toFixed(0)}  ${me.state}${me.grounded ? ' ground' : ' air'}${me.onWall ? ' wall' : ''}${me.climb ? ' pole' : ''}`;
 }
 
 // ───────────────────────────── Round control ─────────────────────────────
@@ -675,6 +754,7 @@ function startRound(vr) {
   overlay.style.display = 'none'; endEl.style.display = 'none'; hud.style.display = 'block';
   say(G.role === 'pigeon' ? 'Eat crumbs. Watch for the cat.' : 'Stalk. Charge a leap. Climb anything.', 3);
   if (G.role === 'pigeon') SFX.coo(); else SFX.meow();
+  G.train = null; if (G.mode === 'training') { G.left = 0; startTraining(); }
 }
 function endRound(title, sub) {
   G.running = false; G.winner = title; document.getElementById('crosshair').style.display = 'none';
@@ -836,28 +916,29 @@ function readWings(dt) {
   let down = 0, strength = [0, 0], tilt = 0;
   for (let i = 0; i < 2; i++) {
     ctrlVel[i].copy(ctrl[i].position).sub(ctrlPrev[i]).divideScalar(Math.max(dt, 1e-3)); ctrlPrev[i].copy(ctrl[i].position);
-    const vy = ctrlVel[i].y; if (vy < -0.7) down++; strength[i] = THREE.MathUtils.clamp(-vy / 2.4, 0, CFG.flapMaxStrength);
+    const vy = ctrlVel[i].y; if (vy < -CFG.flapDown) down++; strength[i] = THREE.MathUtils.clamp(-vy / CFG.flapScale, 0, CFG.flapMaxStrength);
     // tilt of the controller's top face toward the head's forward direction: leading edge down = forward thrust
     _cu.set(0, 1, 0).applyQuaternion(ctrl[i].quaternion).applyQuaternion(tmpQ); _cf.set(0, 0, -1).applyQuaternion(ctrl[i].quaternion).applyQuaternion(tmpQ);
     tilt += _cu.dot(_hf) + _cf.dot(_hf) * 0.35;
   }
   out.spread = ctrl[0].position.distanceTo(ctrl[1].position);
-  const level = Math.abs(ctrl[0].position.y - ctrl[1].position.y) < 0.3;
-  out.glide = level ? THREE.MathUtils.clamp((out.spread - 0.75) / 0.45, 0, 1) : 0;
+  const yR = handSign(0) > 0 ? ctrl[0].position.y : ctrl[1].position.y, yL = handSign(0) > 0 ? ctrl[1].position.y : ctrl[0].position.y;
+  out.glide = Math.abs(yR - yL) < 0.5 ? THREE.MathUtils.clamp((out.spread - CFG.glideSpread) / (CFG.glideFull - CFG.glideSpread), 0, 1) : 0;
+  out.bank = THREE.MathUtils.clamp((yR - yL) / Math.max(out.spread, 0.3) * 2.5, -1, 1);   // right hand lower = bank right
   G.me.flapCool = Math.max(0, (G.me.flapCool || 0) - dt);
-  if (down === 2 && (strength[0] + strength[1]) / 2 > 0.45 && G.me.flapCool === 0) {
-    G.me.flapCool = 0.26;
+  if (down === 2 && (strength[0] + strength[1]) / 2 > CFG.flapGate && G.me.flapCool === 0) {
+    G.me.flapCool = 0.28;
     const sR = handSign(0) > 0 ? strength[0] : strength[1], sL = handSign(0) > 0 ? strength[1] : strength[0];
-    out.stroke = { strength: THREE.MathUtils.clamp((sL + sR) / 2, CFG.flapMinStrength, CFG.flapMaxStrength), fwd: THREE.MathUtils.clamp(tilt / 2 * 1.6, -1, 1), bank: THREE.MathUtils.clamp(sR - sL, -1, 1) };
+    out.stroke = { strength: THREE.MathUtils.clamp((sL + sR) / 2, CFG.flapMinStrength, CFG.flapMaxStrength), fwd: THREE.MathUtils.clamp(0.35 + tilt / 2 * 1.4, -1, 1), bank: THREE.MathUtils.clamp(sR - sL, -1, 1) };
   }
   return out;
 }
 function updatePlayerPigeon(dt) {
   const me = G.me; if (!me.alive) return;
   const flying = me.state === 'fly';
-  let stroke = null, glide = 0, walkX = 0, walkZ = 0;
+  let stroke = null, glide = 0, glideBank = 0, walkX = 0, walkZ = 0;
   if (G.inVR) {
-    const w = readWings(dt); stroke = w.stroke; glide = w.glide;
+    const w = readWings(dt); stroke = w.stroke; glide = w.glide; glideBank = w.bank * w.glide;
     const ax = gamepadAxes(); const mag = Math.hypot(ax.lx, ax.ly);
     if (mag < 0.3) me.stickArmed = true; else if (mag > 0.6 && me.stickArmed) { me.stickArmed = false; walkX = ax.lx / mag; walkZ = ax.ly / mag; }   // one push, one hop
     if (flying) { if (Math.abs(ax.rx) > 0.3) rig.rotation.y -= ax.rx * 1.8 * dt; } // airborne: the stick only looks around; course follows your head
@@ -865,20 +946,25 @@ function updatePlayerPigeon(dt) {
   } else {
     if (keys.Space && !me.spaceHeld) stroke = { strength: 1, fwd: keys.KeyS ? -1 : keys.KeyX ? 0 : 1, bank: (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0) };   // A banks left, D banks right
     me.spaceHeld = !!keys.Space;
-    glide = (keys.ShiftLeft || keys.ShiftRight) ? 1 : 0;
+    glide = (keys.ShiftLeft || keys.ShiftRight) ? 1 : 0; glideBank = glide * ((keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0));   // positive banks left, like a stroke
     const held = me.keysHeld || (me.keysHeld = {}); for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) { const now = !!keys[k]; if (now && !held[k]) { if (k === 'KeyW') walkZ -= 1; if (k === 'KeyS') walkZ += 1; if (k === 'KeyA') walkX -= 1; if (k === 'KeyD') walkX += 1; } held[k] = now; }   // one press, one hop
   }
+  // a bank (a dropped hand in a glide, or an uneven stroke) turns you and your view together, so the turn holds for as long
+  // as you hold the bank and the course keeps following your gaze
+  if (flying) { const viewTurn = ((me.turnVel || 0) + glideBank * CFG.glideBank) * dt; if (viewTurn) { if (G.inVR) { rig.rotation.y += viewTurn; me.courseRef += viewTurn; } else mouse.yaw += viewTurn; } }
   // where the player is looking, minus any free-look applied since take-off, so glancing around doesn't steer
   const look = lookDir(); let lookYaw = Math.atan2(-look.x, -look.z); let lookPitch = Math.asin(THREE.MathUtils.clamp(look.y, -1, 1));
   if (flying) { if (G.inVR) lookYaw -= rig.rotation.y - me.courseRef; else { lookYaw -= freeLook.yaw; lookPitch -= freeLook.pitch; } }
   const gx = -Math.sin(lookYaw), gz = -Math.cos(lookYaw);   // gaze, horizontal
   const prevY = me.pos.y;
+  me.glideNow = glide; me.bankNow = glideBank + (stroke ? stroke.bank : 0);
   if (stroke) {
-    SFX.flap(); me.flapEnergy = 0.45;
+    SFX.flap(); me.flapEnergy = 0.45; me.lastStroke = stroke; me.lastStrokeT = G.time;
     if (!flying) { me.state = 'fly'; me.grounded = false; me.courseRef = rig.rotation.y; freeLook.yaw = 0; freeLook.pitch = 0; me.turnVel = 0; me.vel.set(0, 0, 0); }
     // the stroke: lift, plus thrust along (or against) the gaze from the wing tilt, plus a bank from any asymmetry
-    const k = stroke.strength; if (me.vel.y < 0) me.vel.y *= 0.5; me.vel.y += CFG.flapLift * k;   // a stroke kills half of a fall, then lifts
-    me.vel.x += gx * CFG.flapThrust * stroke.fwd * k; me.vel.z += gz * CFG.flapThrust * stroke.fwd * k;
+    const k = stroke.strength; if (me.vel.y < 0) me.vel.y *= 0.3; me.vel.y += CFG.flapLift * k;   // a stroke kills most of a fall, then lifts
+    const hs0 = Math.hypot(me.vel.x, me.vel.z), boost = 1 + 0.5 * (1 - Math.min(1, hs0 / 4));   // the first strokes get you going
+    me.vel.x += gx * CFG.flapThrust * stroke.fwd * k * boost; me.vel.z += gz * CFG.flapThrust * stroke.fwd * k * boost;
     me.turnVel = (me.turnVel || 0) + stroke.bank * CFG.bankRate;
   }
   if (me.state === 'fly') {
@@ -888,14 +974,15 @@ function updatePlayerPigeon(dt) {
     if (hs > CFG.hoverSpeed) { // with airspeed, the heading chases the gaze (or its opposite when flying backwards), plus banking
       let vx = me.vel.x / hs, vz = me.vel.z / hs; const back = vx * gx + vz * gz < 0; const tx = back ? -gx : gx, tz = back ? -gz : gz;
       const cur = Math.atan2(-vx, -vz), want = Math.atan2(-tx, -tz); let d = wrapAngle(want - cur);
-      let turn = THREE.MathUtils.clamp(d * 4 * dt, -CFG.yawRate * dt, CFG.yawRate * dt) + (me.turnVel || 0) * dt;
+      let turn = THREE.MathUtils.clamp(d * 5 * dt, -CFG.yawRate * dt, CFG.yawRate * dt);
       const ny = cur + turn; me.vel.x = -Math.sin(ny) * hs; me.vel.z = -Math.cos(ny) * hs;
       // pitch: when powered or gliding, the vertical speed follows where you look
       if (me.flapEnergy > 0 || glide > 0) { const wantVy = THREE.MathUtils.clamp(Math.tan(lookPitch) * hs, -hs, hs * 0.8); me.vel.y += (wantVy - me.vel.y) * Math.min(1, CFG.pitchRate * dt * (glide > 0 ? 0.7 : 1)); }
     }
     me.turnVel = (me.turnVel || 0) * Math.max(0, 1 - 3 * dt);
-    if (glide > 0) { // wings out: lift against the sink, and a dive trades height for speed
-      if (me.vel.y < 0) { me.vel.y += CFG.glideLift * glide * dt; if (hs > 2) me.vel.y = Math.max(me.vel.y, -1.4 - (1 - glide) * 2); if (me.vel.y < -0.5 && hs < CFG.maxSpeed) { const g = -me.vel.y * 0.35 * dt; me.vel.x += gx * g; me.vel.z += gz * g; } }
+    if (glide > 0) { // wings out: lift against the sink; looking down dives and trades height for speed, looking up trades speed for height
+      if (me.vel.y < 0) { me.vel.y += CFG.glideLift * glide * dt; if (lookPitch > -0.15) me.vel.y = Math.max(me.vel.y, -CFG.glideSink - (1 - glide) * 2.5); if (me.vel.y < -0.5 && hs < CFG.maxSpeed) { const g = -me.vel.y * 0.6 * dt; me.vel.x += gx * g; me.vel.z += gz * g; } }
+      else if (hs > 1) { const g = me.vel.y * 0.35 * dt / hs; me.vel.x -= me.vel.x * g; me.vel.z -= me.vel.z * g; }
     }
     const drag = THREE.MathUtils.lerp(CFG.flyDrag, CFG.glideDrag, glide); me.vel.x -= me.vel.x * drag * dt; me.vel.z -= me.vel.z * drag * dt;
     const sp = me.vel.length(); if (sp > CFG.maxSpeed) me.vel.multiplyScalar(CFG.maxSpeed / sp);
@@ -1301,6 +1388,7 @@ function arcClear(from, dx, dz, sol) { // does a leap along (dx,dz) with solutio
   return true;
 }
 function updateAICat(dt) {
+  if (G.train) { const c = G.cat; c.pos.set(80, 0, 50); c.mesh.visible = false; c.stunT = 1e9; return; }   // training: the cat stays home
   const c = G.cat; c.cooldown = Math.max(0, c.cooldown - dt); c.timer -= dt; const prevY = c.pos.y;
   if (!c.avoid) c.avoid = new Map(); for (const [p, t] of c.avoid) { if (t <= G.time) c.avoid.delete(p); }
   const giveUp = (why) => { if (c.target) c.avoid.set(c.target, G.time + 12); c.target = null; c.state = 'stalk'; c.climbT = 0; };
@@ -1369,6 +1457,7 @@ function updateFeathers(dt) {
 }
 
 function checkEnd() {
+  if (G.train) return;
   const alive = G.pigeons.filter(p => p.alive);
   if (G.role === 'pigeon') {
     if (!G.alive) { const survivors = alive.length; endRound('Caught!', `You ate ${G.score} crumbs. ${survivors} pigeon${survivors === 1 ? '' : 's'} still out there.`); return; }
@@ -1383,7 +1472,7 @@ function checkEnd() {
 // ───────────────────────────── Main loop ─────────────────────────────
 const clock = new THREE.Clock();
 function tick(dt) {
-  G.time += dt; G.left -= dt;
+  G.time += dt; if (!G.train) G.left -= dt;
   if (G.role === 'pigeon') { updatePlayerPigeon(dt); updateAICat(dt); } else { updatePlayerCat(dt); }
   for (const p of G.pigeons) if (!p.isPlayer) updateAIPigeon(p, dt);
   updatePoops(dt);
@@ -1392,7 +1481,7 @@ function tick(dt) {
   for (const f of G.food) if (!f.taken) f.mesh.rotation.y += dt * 0.6;
   updateHumans(dt); updateFeathers(dt);
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) msg.style.opacity = 0; }
-  drawHUD(); checkEnd();
+  updateTraining(dt); drawHUD(); checkEnd();
 }
 window.__pvcTick = tick;
 renderer.setAnimationLoop(() => {
@@ -1410,9 +1499,11 @@ renderer.setAnimationLoop(() => {
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
-  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. On foot you hop: push the left stick for one hop and push again for the next, flick the right stick for a hop-turn. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> hop (one press, one hop), look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
+  ? 'VR: swing both arms down to flap: a couple of strokes gets you up and going. Then hold your arms out and glide: you fly where you look, so turn your head to carve a turn, look up to climb, look down to dive for speed. Drop a hand to bank that way. Flap now and then to keep your height. Tilt your hands well back as you stroke to hover or fly backward; stroke harder on one side to bank. Airborne, the right stick only looks around. Land on anything. On foot you hop: push the left stick for one hop and push again for the next, flick the right stick for a hop-turn. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide (<code>A</code>/<code>D</code> bank), hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> hop (one press, one hop), look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
   : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
+function setMode(m) { G.mode = m; document.getElementById('modeRound').classList.toggle('sel', m === 'round'); document.getElementById('modeTrain').classList.toggle('sel', m === 'training'); }
+document.getElementById('modeRound').onclick = () => setMode('round'); document.getElementById('modeTrain').onclick = () => setMode('training'); G.mode = 'round';
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
 document.getElementById('btnAgain').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); endEl.style.display = 'none'; overlay.style.display = 'flex'; G.inVR = false; hud.style.display = 'none'; hudPanel.visible = false; };
 
@@ -1432,7 +1523,7 @@ btnVR.onclick = async () => {
 checkVR();
 const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
-window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman };
+window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman, startTraining, COURSES };
 </script>
 </body>
 </html>
