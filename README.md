@@ -17,7 +17,7 @@ On a desktop browser, press **Play on desktop**.
 | Steer | Once you have airspeed you fly where you look: turn your head, look up to climb, down to dive | Mouse |
 | Glide | Arms out wide and level; wider is more lift | Hold Shift |
 | Free look | Right stick (airborne it never changes course) | Hold right mouse button |
-| Walk | Left stick | WASD |
+| Hop | Push the left stick: one push, one hop. Flick the right stick for a hop-turn. Pigeons are not built for walking | WASD, one press per hop |
 | Peck | Look down at the crumb and pull the right trigger. A peck only works while your head is down, so while you eat you cannot watch the square: flocks need a lookout. Three crumbs fill the poop meter | Look down and press F |
 | Bombs away | Left trigger or X/A | Left click or E |
 

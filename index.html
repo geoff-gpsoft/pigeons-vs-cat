@@ -89,7 +89,7 @@ const CFG = {
   // down climbs or dives. Arms out wide glide: more lift, less drag, the wider the better.
   flapLift: 2.6, flapThrust: 2.8, flapMinStrength: 0.55, flapMaxStrength: 1.5, bankRate: 2.2,
   flyGravity: 6.0, vertDrag: 1.1, flyDrag: 0.25, glideDrag: 0.06, glideLift: 5.2, maxSpeed: 12, maxClimb: 4.5, yawRate: 2.1, pitchRate: 3.0, hoverSpeed: 1.0,
-  walk: 1.6,
+  hopSpeed: 1.5, hopUp: 1.3,   // on foot a pigeon hops: each stick push (or key press) is one hop, so you hop, and hop, and hop
   peckTime: 0.35, peckLookDown: 0.5, peckReach: 0.55,   // a peck only works while you are looking down (gaze more than ~30° below level), and it takes a beat
   poopPerCrumb: 34, poopGravity: 9.0, poopDrag: 0.12, poopStun: 2.5, poopHitBonus: 5,
   catWalk: 3.0, catCreep: 1.9, catStalk: 1.2, pounceRange: 2.2, catPounce: 6.0, pounceHop: 2.4, pounceTime: 1.0, pounceCooldown: 1.4,
@@ -635,13 +635,15 @@ function updatePlayerPigeon(dt) {
   let stroke = null, glide = 0, walkX = 0, walkZ = 0;
   if (G.inVR) {
     const w = readWings(dt); stroke = w.stroke; glide = w.glide;
-    const ax = gamepadAxes(); walkX = ax.lx; walkZ = ax.ly;
+    const ax = gamepadAxes(); const mag = Math.hypot(ax.lx, ax.ly);
+    if (mag < 0.3) me.stickArmed = true; else if (mag > 0.6 && me.stickArmed) { me.stickArmed = false; walkX = ax.lx / mag; walkZ = ax.ly / mag; }   // one push, one hop
     if (flying) { if (Math.abs(ax.rx) > 0.3) rig.rotation.y -= ax.rx * 1.8 * dt; } // airborne: the stick only looks around; course follows your head
-    else { snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; } }
+    else { if (Math.abs(ax.rx) < 0.3) me.turnArmed = true; else if (Math.abs(ax.rx) > 0.6 && me.turnArmed) { me.turnArmed = false; rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; if (me.grounded && !me.hopping) { me.hopping = true; me.hopT = 0; me.vel.set(0, CFG.hopUp * 0.5, 0); } } }   // a flick of the stick: a hop-turn
   } else {
     if (keys.Space && !me.spaceHeld) stroke = { strength: 1, fwd: keys.KeyS ? -1 : keys.KeyX ? 0 : 1, bank: (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0) };   // A banks left, D banks right
     me.spaceHeld = !!keys.Space;
-    glide = (keys.ShiftLeft || keys.ShiftRight) ? 1 : 0; walkX = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0); walkZ = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+    glide = (keys.ShiftLeft || keys.ShiftRight) ? 1 : 0;
+    const held = me.keysHeld || (me.keysHeld = {}); for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) { const now = !!keys[k]; if (now && !held[k]) { if (k === 'KeyW') walkZ -= 1; if (k === 'KeyS') walkZ += 1; if (k === 'KeyA') walkX -= 1; if (k === 'KeyD') walkX += 1; } held[k] = now; }   // one press, one hop
   }
   // where the player is looking, minus any free-look applied since take-off, so glancing around doesn't steer
   const look = lookDir(); let lookYaw = Math.atan2(-look.x, -look.z); let lookPitch = Math.asin(THREE.MathUtils.clamp(look.y, -1, 1));
@@ -676,9 +678,14 @@ function updatePlayerPigeon(dt) {
     const sp = me.vel.length(); if (sp > CFG.maxSpeed) me.vel.multiplyScalar(CFG.maxSpeed / sp);
     me.pos.addScaledVector(me.vel, dt);
   } else {
-    me.state = 'ground'; me.vel.set(0, 0, 0);
-    if (me.peckT > 0) { stroke = null; }
-    if (walkX || walkZ) { const fwd = tmpV2.set(gx, 0, gz); const right = new THREE.Vector3(-fwd.z, 0, fwd.x); me.pos.addScaledVector(fwd, -walkZ * CFG.walk * dt).addScaledVector(right, walkX * CFG.walk * dt); }
+    me.state = 'ground';
+    if (me.peckT > 0) { stroke = null; walkX = walkZ = 0; }
+    if ((walkX || walkZ) && !me.hopping && me.grounded) { // a hop: a short bound in the direction of the push, then you are standing again
+      const fwd = tmpV2.set(gx, 0, gz); const right = new THREE.Vector3(-fwd.z, 0, fwd.x); const dir = fwd.multiplyScalar(-walkZ).addScaledVector(right, walkX); const l = dir.length() || 1;
+      me.vel.set(dir.x / l * CFG.hopSpeed, CFG.hopUp, dir.z / l * CFG.hopSpeed); me.hopping = true; me.hopT = 0; me.grounded = false;
+    }
+    if (me.hopping) { me.hopT += dt; me.vel.y -= CFG.gravity * dt; me.pos.addScaledVector(me.vel, dt); }
+    else me.vel.set(0, 0, 0);
   }
   if (me.pos.y > 60) { me.pos.y = 60; me.vel.y = Math.min(me.vel.y, 0); }
   me.pos.x = THREE.MathUtils.clamp(me.pos.x, -69.8, 69.8); me.pos.z = THREE.MathUtils.clamp(me.pos.z, -80, 56);
@@ -696,8 +703,9 @@ function updatePlayerPigeon(dt) {
       }
     }
   } else {
-    if (r.landed) { me.grounded = true; me.support = r.support; }
-    else { me.state = 'fly'; me.grounded = false; me.courseRef = rig.rotation.y; freeLook.yaw = 0; freeLook.pitch = 0; me.vel.set(gx * 1.2, 0, gz * 1.2); me.turnVel = 0; } // walked off an edge
+    if (r.landed && (!me.hopping || me.vel.y <= 0)) { me.grounded = true; me.support = r.support; if (me.hopping) { me.hopping = false; me.vel.set(0, 0, 0); } }
+    else if (me.hopping && me.hopT < 0.7) { me.grounded = false; }   // mid-hop
+    else { me.hopping = false; me.state = 'fly'; me.grounded = false; me.courseRef = rig.rotation.y; freeLook.yaw = 0; freeLook.pitch = 0; me.vel.set(gx * 1.2, 0, gz * 1.2); me.turnVel = 0; } // walked off an edge
   }
   rig.position.copy(me.pos);
   // peck: a trigger action, and only while you are actually looking down at the pavement. Nothing moves your view for you:
@@ -1184,7 +1192,7 @@ renderer.setAnimationLoop(() => {
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
-  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk, look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
+  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. On foot you hop: push the left stick for one hop and push again for the next, flick the right stick for a hop-turn. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> hop (one press, one hop), look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
   : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
