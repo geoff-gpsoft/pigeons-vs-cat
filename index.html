@@ -21,6 +21,14 @@
   .modes { display: flex; gap: 8px; margin-bottom: 16px; }
   .mode { flex: 1; text-align: center; cursor: pointer; border: 2px solid rgba(255,255,255,.15); border-radius: 10px; padding: 8px 10px; font-size: 14px; color: #b9c3dd; background: rgba(255,255,255,.04); }
   .mode.sel { border-color: #ffd166; color: #fff; background: rgba(255,209,102,.12); }
+  .mode.off { opacity: .35; pointer-events: none; }
+  .net { border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 10px 12px; margin-bottom: 16px; background: rgba(255,255,255,.03); }
+  .netrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .netrow input { flex: 1; min-width: 90px; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 8px 10px; font-size: 14px; background: rgba(0,0,0,.3); color: #fff; }
+  .netrow input#netCode { flex: 0 0 76px; text-transform: uppercase; letter-spacing: 2px; }
+  .netrow button { padding: 8px 12px; font-size: 14px; background: rgba(255,255,255,.12); color: #fff; }
+  .netstat { font-size: 12.5px; color: #b9c3dd; margin: 8px 0 0; line-height: 1.45; }
+  .netvoice { display: block; font-size: 12.5px; color: #b9c3dd; margin-top: 8px; cursor: pointer; }
   .btns { display: flex; gap: 10px; flex-wrap: wrap; }
   button { cursor: pointer; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 15px; font-weight: 600; }
   #btnVR { background: #ffd166; color: #1a1400; }
@@ -36,6 +44,7 @@
   #end h1 { font-size: 34px; }
   #crosshair { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: rgba(255,255,255,.6); z-index: 5; display: none; pointer-events: none; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
@@ -56,6 +65,11 @@
       <div class="mode" id="modeTune">Tuner · teach it your moves</div>
     </div>
     <p class="sub" id="tuneNote" style="font-size:12px;margin-top:-8px"></p>
+    <div class="net">
+      <div class="netrow"><input id="netName" placeholder="Your name" maxlength="12"><button id="btnHost">Host a room</button><input id="netCode" placeholder="CODE" maxlength="4"><button id="btnJoin">Join</button><button id="btnLeave" style="display:none">Leave the room</button></div>
+      <p class="netstat" id="netStatus">Play alone, or host a room and send friends the code.</p>
+      <label class="netvoice"><input type="checkbox" id="netVoice"> Voice chat · you hear the players near you, from where they are</label>
+    </div>
     <div class="btns">
       <button id="btnVR" disabled>Checking VR…</button>
       <button id="btnDesk">Play on desktop</button>
@@ -569,20 +583,22 @@ function randomGroundSpot(minFromPlayer = 0) {
 }
 
 // Pigeons
-function spawnPigeon(isPlayer) {
-  const mesh = makePigeon(isPlayer ? 'blue' : PLUMAGE_POOL[Math.floor(Math.random() * PLUMAGE_POOL.length)]);
-  const p = { mesh, pos: randomGroundSpot(isPlayer ? 0 : 6), vel: new THREE.Vector3(), yaw: rand(0, 6.28), state: 'ground', alive: true, isPlayer,
-    target: null, fear: 0, hop: 0, flapPhase: Math.random() * 6, timer: rand(0, 2), food: 0, name: isPlayer ? 'You' : PIGEON_NAMES[G.pigeons.length % PIGEON_NAMES.length] };
-  mesh.position.copy(p.pos); world.add(mesh); mesh.visible = !isPlayer; G.pigeons.push(p); return p;
+function spawnPigeon(isPlayer, d) {   // d: the round description's entry (plumage, name, start spot, owning player), if any
+  const mesh = makePigeon(d?.kind || (isPlayer ? 'blue' : PLUMAGE_POOL[Math.floor(Math.random() * PLUMAGE_POOL.length)]));
+  const owner = d?.owner || null, remote = !!owner && owner !== NET.id;
+  const p = { mesh, pos: d?.pos ? new THREE.Vector3(d.pos[0], d.pos[1], d.pos[2]) : randomGroundSpot(isPlayer ? 0 : 6), vel: new THREE.Vector3(), yaw: rand(0, 6.28), state: 'ground', alive: true, isPlayer,
+    target: null, fear: 0, hop: 0, flapPhase: Math.random() * 6, timer: rand(0, 2), food: 0, name: d?.name || (isPlayer ? 'You' : PIGEON_NAMES[G.pigeons.length % PIGEON_NAMES.length]), id: G.pigeons.length, owner, remote };
+  mesh.position.copy(p.pos); world.add(mesh); mesh.visible = !isPlayer; if (remote) attachLabel(p, p.name, 0.34); G.pigeons.push(p); return p;
 }
 const PIGEON_NAMES = ['Nigel', 'Doris', 'Crumbs', 'Admiral', 'Pat', 'Brenda', 'Scruff', 'Mabel', 'Clive', 'Pip', 'Gary', 'Winnie'];
 
-function spawnCat(isPlayer) {
-  const mesh = makeCat(); const pos = isPlayer ? new THREE.Vector3(0, 0, 30) : new THREE.Vector3(Math.random() > 0.5 ? 38 : -38, 0, 24);
-  G.cat = { mesh, pos, vel: new THREE.Vector3(), yaw: Math.PI, state: 'stalk', target: null, pounceT: 0, cooldown: 0, isPlayer, caught: 0, timer: 0, wanderT: null, stunT: 0, grip: CFG.grip, charge: 0, held: false, wallT: 0, wallAge: 9, wallUsed: false, onWall: null, climb: null, climbA: 0, climbTop: 0, crouch: 0 };
-  mesh.position.copy(pos); mesh.visible = !isPlayer; world.add(mesh);
+function spawnCat(isPlayer, d) {
+  const mesh = makeCat(); const pos = d?.pos ? new THREE.Vector3(d.pos[0], d.pos[1], d.pos[2]) : isPlayer ? new THREE.Vector3(0, 0, 30) : new THREE.Vector3(Math.random() > 0.5 ? 38 : -38, 0, 24);
+  const owner = d?.owner || null, remote = !!owner && owner !== NET.id;
+  G.cat = { mesh, pos, owner, remote, vel: new THREE.Vector3(), yaw: Math.PI, state: 'stalk', target: null, pounceT: 0, cooldown: 0, isPlayer, caught: 0, timer: 0, wanderT: null, stunT: 0, grip: CFG.grip, charge: 0, held: false, wallT: 0, wallAge: 9, wallUsed: false, onWall: null, climb: null, climbA: 0, climbTop: 0, crouch: 0 };
+  mesh.position.copy(pos); mesh.visible = !isPlayer; world.add(mesh); if (remote) attachLabel(G.cat, d.name || 'Cat', 0.62);
 }
-function spawnFood() { const mesh = makeCrumb(); const pos = randomGroundSpot(); mesh.position.copy(pos); world.add(mesh); G.food.push({ mesh, pos, taken: false }); }
+function spawnFood(at) { const mesh = makeCrumb(); const pos = at || randomGroundSpot(); mesh.position.copy(pos); world.add(mesh); G.food.push({ mesh, pos, taken: false }); }
 
 function burstFeathers(pos, color = 0x9aa0aa) {
   for (let i = 0; i < 14; i++) {
@@ -826,13 +842,16 @@ function telemetry() {
 
 // ───────────────────────────── Round control ─────────────────────────────
 const overlay = document.getElementById('overlay'), endEl = document.getElementById('end');
-function startRound(vr) {
+function startRound(vr, desc) {   // desc: the host's layout of the round, when joining one; otherwise this browser lays it out
   clearGroup(G.pigeons); clearGroup(G.food); clearGroup(G.feathers); clearGroup(G.humans); for (const st of BENCH_SEATS) st.taken = null; chatGroups.clear(); if (G.cat) world.remove(G.cat.mesh);
   G.pigeons = []; G.food = []; G.feathers = []; G.humans = []; G.score = 0; G.alive = true; G.winner = null; G.left = CFG.roundSeconds; G.time = 0; G.vrMsg = '';
   G.inVR = vr; G.running = true; for (const p of poops) world.remove(p.mesh); poops.length = 0; for (const m of splats) world.remove(m); splats.length = 0; arcDots.visible = arcRing.visible = sightPanel.visible = false; sightHold = 0;
-  for (let i = 0; i < CFG.foodCount; i++) spawnFood();
-  if (G.role === 'pigeon') { const me = spawnPigeon(true); for (let i = 0; i < CFG.pigeonCount; i++) spawnPigeon(false); spawnCat(false); G.me = me; rig.position.copy(me.pos); }
-  else { for (let i = 0; i < CFG.pigeonCount + 1; i++) spawnPigeon(false); spawnCat(true); G.me = G.cat; rig.position.copy(G.cat.pos); }
+  if (netActive()) G.mode = 'round';
+  desc = desc || buildRound(); G.roundDesc = desc; if (NET.host) netBroadcast({ t: 'start', round: desc });
+  for (const f of desc.food) spawnFood(new THREE.Vector3(f[0], f[1], f[2]));
+  for (const d of desc.pigeons) spawnPigeon(d.owner === NET.id, d);
+  spawnCat(desc.cat.owner === NET.id, desc.cat);
+  G.me = G.role === 'pigeon' ? G.pigeons.find(p => p.isPlayer) : G.cat; rig.position.copy(G.me.pos);
   for (let i = 0; i < CFG.humanCount; i++) spawnHuman(i);
   const sc = G.role === 'pigeon' ? CFG.pigeonScale : CFG.catScale; rig.scale.setScalar(sc);
   mouse.yaw = 0; mouse.pitch = 0; G.yaw = mouse.yaw;
@@ -842,9 +861,11 @@ function startRound(vr) {
   overlay.style.display = 'none'; endEl.style.display = 'none'; hud.style.display = 'block';
   say(G.role === 'pigeon' ? 'Eat crumbs. Watch for the cat.' : 'Stalk. Charge a leap. Climb anything.', 3);
   if (G.role === 'pigeon') SFX.coo(); else SFX.meow();
+  if (NET.client && !vr) setTimeout(() => { if (G.running && !mouse.locked) say('Click to grab the mouse.', 3); }, 3200);
   G.train = null; G.tune = null; if (G.mode === 'training') { G.left = 0; startTraining(); } else if (G.mode === 'tuner') { G.left = 0; startTuner(); }
 }
 function endRound(title, sub) {
+  if (NET.host && G.running) netBroadcast({ t: 'end' });
   G.running = false; G.winner = title; document.getElementById('crosshair').style.display = 'none';
   document.getElementById('endTitle').textContent = title; document.getElementById('endSub').textContent = sub; endEl.style.display = 'block';
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1024,7 +1045,7 @@ function readWings(dt) {
   return out;
 }
 function updatePlayerPigeon(dt) {
-  const me = G.me; if (!me.alive) return;
+  const me = G.me; if (!me.alive && !netActive()) return;   // online, a caught pigeon flies on as a ghost and watches
   const flying = me.state === 'fly';
   let stroke = null, glide = 0, glideBank = 0, walkX = 0, walkZ = 0;
   if (G.inVR) {
@@ -1115,28 +1136,29 @@ function updatePlayerPigeon(dt) {
   else { wantPeck = keys.KeyF && !me.fHeld; me.fHeld = !!keys.KeyF; }
   const gaze = lookDir(); me.lookingDown = gaze.y < -CFG.peckLookDown;
   if (me.peckT > 0) me.peckT -= dt;
-  if (wantPeck && !flying && me.grounded && !(me.peckT > 0)) {
+  if (wantPeck && me.alive && !flying && me.grounded && !(me.peckT > 0)) {
     if (!me.lookingDown) { say('Look down to peck.', 0.9); }
     else {
       me.peckT = CFG.peckTime; SFX.peck();
       const hx = gaze.x, hz = gaze.z, hl = Math.hypot(hx, hz) || 1; const bx = me.pos.x + hx / hl * 0.15, bz = me.pos.z + hz / hl * 0.15; let best = null, bd = CFG.peckReach;
       for (const f of G.food) if (!f.taken && Math.abs(f.pos.y - me.pos.y) < 0.5) { const d = Math.hypot(f.pos.x - bx, f.pos.z - bz); if (d < bd) { bd = d; best = f; } }
-      if (best) { best.taken = true; best.mesh.visible = false; G.score++; me.food++; me.poop = Math.min(100, (me.poop || 0) + CFG.poopPerCrumb); SFX.eat(); say(me.poop >= 100 ? 'Bomb ready!' : `+1 crumb (${G.score})`, 1); const f = best; setTimeout(() => respawnFood(f), 9000); }
+      if (best) { best.taken = true; best.mesh.visible = false; G.score++; me.food++; me.poop = Math.min(100, (me.poop || 0) + CFG.poopPerCrumb); SFX.eat(); say(me.poop >= 100 ? 'Bomb ready!' : `+1 crumb (${G.score})`, 1); const f = best; netEvent({ t: 'ev', k: 'eat', f: G.food.indexOf(f) }); setTimeout(() => respawnFood(f), 9000); }
     }
   }
   // bombs away
   let wantPoop = false;
   if (G.inVR) { const ax = gamepadAxes(); wantPoop = ax.poop && !me.poopHeld; me.poopHeld = ax.poop; }
   else { wantPoop = mouse.click || (keys.KeyE && !me.eHeld); me.eHeld = !!keys.KeyE; mouse.click = false; }
-  if (wantPoop && (me.poop || 0) >= 100) { me.poop = 0; launchPoop(me.pos, me.vel); SFX.bombsAway(); say('Bombs away!', 1); }
+  if (wantPoop && me.alive && (me.poop || 0) >= 100) { me.poop = 0; launchPoop(me.pos, me.vel); SFX.bombsAway(); say('Bombs away!', 1); }
   updatePoopPreview(me);
 }
 
 // ───────────────────────────── Poop ─────────────────────────────
 const poops = [];
-function launchPoop(pos, vel) {
+function launchPoop(pos, vel, remote) {
+  if (!remote) netEvent({ t: 'ev', k: 'poop', p: [r2(pos.x), r2(pos.y), r2(pos.z)], v: [r2(vel.x), r2(vel.y), r2(vel.z)] });
   const m = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshStandardMaterial({ color: 0xf1eee4, roughness: 0.6 })); m.castShadow = true;
-  const p = { mesh: m, pos: pos.clone().add(new THREE.Vector3(0, -0.06, 0)), vel: vel.clone(), life: 8 }; m.position.copy(p.pos); world.add(m); poops.push(p); return p;
+  const p = { mesh: m, pos: pos.clone().add(new THREE.Vector3(0, -0.06, 0)), vel: vel.clone(), life: 8, remote: !!remote }; m.position.copy(p.pos); world.add(m); poops.push(p); return p;
 }
 // one integration step shared by the real poop and the preview
 function poopStep(p, dt) { const prevY = p.pos.y; p.vel.y -= CFG.poopGravity * dt; p.vel.multiplyScalar(Math.max(0, 1 - CFG.poopDrag * dt)); p.pos.addScaledVector(p.vel, dt); const h = heightAt(p.pos.x, p.pos.z, prevY); if (p.pos.y <= h) { p.pos.y = h; return true; } return false; }
@@ -1145,14 +1167,14 @@ function updatePoops(dt) {
     const p = poops[i]; p.life -= dt; const landed = poopStep(p, dt); p.mesh.position.copy(p.pos);
     let done = landed || p.life <= 0;
     // hits: the cat, then other pigeons
-    const c = G.cat; if (c && Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z) < 0.5 && p.pos.y > c.pos.y - 0.1 && p.pos.y < c.pos.y + 0.7) {
-      c.stunT = CFG.poopStun; c.state = c.state === 'pounce' ? 'stalk' : c.state; done = true; SFX.splat(); addSplat(p.pos.x, c.pos.y, p.pos.z, 0.6);
+    const c = !p.remote && G.cat; if (c && Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z) < 0.5 && p.pos.y > c.pos.y - 0.1 && p.pos.y < c.pos.y + 0.7) {   // someone else's bomb: its hit is theirs to report
+      netEvent({ t: 'ev', k: 'hit', w: 'cat' }); c.stunT = CFG.poopStun; c.state = c.state === 'pounce' ? 'stalk' : c.state; done = true; SFX.splat(); addSplat(p.pos.x, c.pos.y, p.pos.z, 0.6);
       if (G.role === 'pigeon') { G.score += CFG.poopHitBonus; say(`Direct hit on the cat! +${CFG.poopHitBonus}`, 2); } else { say('Splat! A pigeon got you.', 2); c.flash = 1; }
     }
-    if (!done) for (const q of G.pigeons) if (q.alive && !q.isPlayer && Math.hypot(p.pos.x - q.pos.x, p.pos.z - q.pos.z) < 0.3 && p.pos.y > q.pos.y - 0.05 && p.pos.y < q.pos.y + 0.35) { q.fear = Math.max(q.fear, 1.2); done = true; SFX.splat(); addSplat(p.pos.x, q.pos.y, p.pos.z, 0.35); say(`Splat on ${q.name}!`, 1.5); break; }
+    if (!done && !p.remote) for (const q of G.pigeons) if (q.alive && !q.isPlayer && Math.hypot(p.pos.x - q.pos.x, p.pos.z - q.pos.z) < 0.3 && p.pos.y > q.pos.y - 0.05 && p.pos.y < q.pos.y + 0.35) { q.fear = Math.max(q.fear, 1.2); netEvent({ t: 'ev', k: 'hit', w: 'pig', id: q.id }); done = true; SFX.splat(); addSplat(p.pos.x, q.pos.y, p.pos.z, 0.35); say(`Splat on ${q.name}!`, 1.5); break; }
     if (landed && !done) {} // (landed handled below)
     if (landed) { if (inWater(p.pos)) SFX.plop(); else { SFX.splat(); addSplat(p.pos.x, p.pos.y, p.pos.z); } }
-    if (done) { world.remove(p.mesh); poops.splice(i, 1); sightHold = 1.6; sightAt.copy(p.pos); }
+    if (done) { world.remove(p.mesh); poops.splice(i, 1); if (!p.remote) { sightHold = 1.6; sightAt.copy(p.pos); } }
   }
   updateBombCam(dt);
 }
@@ -1179,7 +1201,7 @@ function renderBombsight() {
   renderer.setRenderTarget(sightRT); renderer.render(scene, sightCam); renderer.setRenderTarget(prevRT);
   hudPanel.visible = G.inVR; sightPanel.visible = true; renderer.xr.enabled = xr;
 }
-function respawnFood(f) { if (!G.running) return; f.pos.copy(randomGroundSpot()); f.mesh.position.copy(f.pos); f.mesh.visible = true; f.taken = false; }
+function respawnFood(f) { if (!G.running || NET.client) return; f.pos.copy(randomGroundSpot()); f.mesh.position.copy(f.pos); f.mesh.visible = true; f.taken = false; }
 
 // Cat bodies (player or AI): simple gravity, can hop up onto anything under 0.9 m (benches, steps, the fountain rim)
 function catPhysics(c, dt, prevY) {
@@ -1357,9 +1379,10 @@ function updatePlayerCat(dt) {
   rig.position.copy(c.pos); rig.position.y -= c.crouch;
   checkCatches(c);
 }
-function catchPigeon(c, p) {
+function catchPigeon(c, p, fromNet) {
   p.alive = false; p.mesh.visible = false; c.caught++; burstFeathers(p.pos); SFX.caught();
-  if (p.isPlayer) { G.alive = false; say('The cat got you!', 4); }
+  if (!fromNet) netEvent({ t: 'ev', k: 'caught', id: p.id });
+  if (p.isPlayer) { G.alive = false; say(netActive() ? 'The cat got you! Watch the rest of the round.' : 'The cat got you!', 4); }
   else say(c.isPlayer ? `Got ${p.name}!` : `${p.name} was caught!`, 2);
   for (const q of G.pigeons) if (q.alive && !q.isPlayer && q.pos.distanceTo(p.pos) < 14) { q.fear = 1.5 + Math.random(); }   // the flock panics
   SFX.alarm();
@@ -1548,11 +1571,12 @@ function updateFeathers(dt) {
 
 function checkEnd() {
   if (G.train || G.tune) return;
-  const alive = G.pigeons.filter(p => p.alive);
+  const alive = G.pigeons.filter(p => p.alive); const mp = netActive();
   if (G.role === 'pigeon') {
-    if (!G.alive) { const survivors = alive.length; endRound('Caught!', `You ate ${G.score} crumbs. ${survivors} pigeon${survivors === 1 ? '' : 's'} still out there.`); return; }
+    if (mp && alive.length === 0) { endRound('The cat cleared the square.', `You ate ${G.score} crumbs.`); return; }
+    if (!G.alive && !mp) { const survivors = alive.length; endRound('Caught!', `You ate ${G.score} crumbs. ${survivors} pigeon${survivors === 1 ? '' : 's'} still out there.`); return; }
     if (alive.length === 1 && alive[0].isPlayer) { SFX.win(); endRound('Last pigeon standing!', `You outlasted the whole flock with ${G.score} crumbs.`); return; }
-    if (G.left <= 0) { const top = [...alive].sort((a, b) => b.food - a.food)[0]; SFX.win(); endRound('The cat gave up.', `${alive.length} survived. Top crumb-eater: ${top.name} (${top.food}). You: ${G.score}.`); }
+    if (G.left <= 0) { const top = [...alive].sort((a, b) => b.food - a.food)[0]; SFX.win(); endRound(G.alive ? 'The cat gave up.' : 'Time\'s up.', `${alive.length} survived. Top crumb-eater: ${top.name} (${top.food}). You: ${G.score}.`); }
   } else {
     if (alive.length === 0) { SFX.win(); endRound('Square cleared!', `You caught all ${G.cat.caught} pigeons with ${Math.ceil(G.left)}s to spare.`); return; }
     if (G.left <= 0) endRound('Time\'s up.', `You caught ${G.cat.caught}. ${alive.length} pigeon${alive.length === 1 ? '' : 's'} got away.`);
@@ -1564,15 +1588,15 @@ const clock = new THREE.Clock();
 function tick(dt) {
   G.time += dt; if (!G.train && !G.tune) G.left -= dt;
   const frozen = G.tune && G.tune.phase !== 'play';
-  if (G.role === 'pigeon') { if (!frozen) updatePlayerPigeon(dt); updateAICat(dt); } else if (!frozen) updatePlayerCat(dt);
-  for (const p of G.pigeons) if (!p.isPlayer) updateAIPigeon(p, dt);
+  if (G.role === 'pigeon') { if (!frozen) updatePlayerPigeon(dt); if (!NET.client && G.cat && !G.cat.remote) updateAICat(dt); } else if (!frozen) updatePlayerCat(dt);
+  if (!NET.client) for (const p of G.pigeons) if (!p.isPlayer && !p.remote) updateAIPigeon(p, dt);   // a client only shows what the host reports
   updatePoops(dt);
   if (!G.inVR) { camera.rotation.set(mouse.pitch, 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
   // crumbs bob a little so they are easy to spot from the air
   for (const f of G.food) if (!f.taken) f.mesh.rotation.y += dt * 0.6;
-  updateHumans(dt); updateFeathers(dt);
+  if (!NET.client) updateHumans(dt); updateFeathers(dt);
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) msg.style.opacity = 0; }
-  updateTraining(dt); updateTuner(dt); drawHUD(); checkEnd();
+  updateTraining(dt); updateTuner(dt); netTick(dt); drawHUD(); checkEnd();
 }
 window.__pvcTick = tick;
 renderer.setAnimationLoop(() => {
@@ -1587,16 +1611,252 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 
+// ───────────────────────────── Multiplayer ─────────────────────────────
+// No game server: the host's browser is the server, over WebRTC (PeerJS for the handshake). Each player sends the host the state
+// of their own creature; the host runs the AI flock, the cat when nobody is playing it, the people and the clock, and relays
+// everything at 15 Hz. Voice is a WebRTC mesh between all players: each voice is placed in the world at that player's creature, so
+// you hear whoever is near you, from the direction they are in.
+const NET = { peer: null, id: 'solo', host: false, client: false, code: '', hostConn: null, conns: new Map(), players: new Map(), name: '', ready: false, pending: null, acc: 0 };
+const netActive = () => NET.host || NET.client;
+const PEER_OPTS = (() => {   // ?peer=host:port/path points at your own PeerServer (npx peerjs --port 9000 --path /pvc); the default is the public PeerJS cloud
+  const q = new URLSearchParams(location.search).get('peer'); if (!q) return {};
+  const m = q.match(/^([^:/]+)(?::(\d+))?(\/.*)?$/); const https = location.protocol === 'https:';
+  return m ? { host: m[1], port: m[2] ? +m[2] : (https ? 443 : 80), path: m[3] || '/', secure: https } : {};
+})();
+const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const roomCode = () => Array.from({ length: 4 }, () => ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)]).join('');
+const netEl = id => document.getElementById(id);
+function netStatus(s) { netEl('netStatus').textContent = s; }
+function netSend(conn, m) { try { if (conn && conn.open) conn.send(m); } catch (e) {} }
+function netBroadcast(m, except) { for (const [id, c] of NET.conns) if (id !== except) netSend(c, m); }
+function netEvent(m) { if (NET.host) netBroadcast(m); else if (NET.client) netSend(NET.hostConn, m); }   // the sender has already applied it locally
+function playerEntity(id) { if (G.cat && G.cat.owner === id) return G.cat; return G.pigeons.find(p => p.owner === id) || null; }
+function lobbyList() { return [...NET.players.values()].map(p => ({ id: p.id, name: p.name, role: p.role, voice: !!p.voice })); }
+function updateLobby() {
+  const on = netActive(); netEl('btnLeave').style.display = on ? '' : 'none'; netEl('btnHost').style.display = on ? 'none' : ''; netEl('btnJoin').style.display = on ? 'none' : ''; netEl('netCode').style.display = on ? 'none' : '';
+  for (const id of ['modeTrain', 'modeTune']) netEl(id).classList.toggle('off', on);
+  if (!on) return;
+  const who = [...NET.players.values()].map(p => `${p.voice ? '🎙 ' : ''}${p.name}${p.id === NET.id ? ' (you)' : ''}${NET.host && p.id === NET.id || NET.client && p.id === NET.hostConn?.peer ? ' · host' : ''} · ${p.role}`).join(',  ');
+  netStatus(`Room ${NET.code} · ${NET.players.size} player${NET.players.size === 1 ? '' : 's'}: ${who}.` + (NET.host ? ' Friends join with the code. Everyone picks a role; one cat only. You start the round.' : (NET.pending ? ' The host has started: press Enter VR or Play on desktop to jump in.' : ' Press Enter VR or Play on desktop, then wait for the host to start.')));
+  btnVR.textContent = NET.client ? 'Enter VR and wait' : 'Enter VR'; btnDesk.textContent = NET.client ? 'Wait on desktop' : 'Play on desktop';
+}
+function netLeave(keepStatus, reason) {
+  if (NET.client && G.running) endRound(reason || 'You left the room.', 'The round goes on without you.');
+  for (const c of VOICE.calls.values()) { VOICE.closing.add(c.peer); try { c.close(); } catch (e) {} }
+  for (const id of [...VOICE.nodes.keys()]) detachVoice(id);
+  if (NET.peer) { try { NET.peer.destroy(); } catch (e) {} }
+  NET.peer = null; NET.id = 'solo'; NET.host = NET.client = false; NET.hostConn = null; NET.conns.clear(); NET.players.clear(); NET.pending = null; NET.ready = false;
+  for (const p of G.pigeons) if (p.remote) { p.remote = false; p.owner = null; delete p.netPos; } if (G.cat && G.cat.remote) { G.cat.remote = false; G.cat.owner = null; delete G.cat.netPos; }
+  updateLobby(); if (!keepStatus) netStatus('Play alone, or host a room and send friends the code.'); btnVR.textContent = btnVR.disabled ? btnVR.textContent : 'Enter VR'; btnDesk.textContent = 'Play on desktop';
+}
+function hostRoom() {
+  if (typeof Peer === 'undefined') return netStatus('Multiplayer needs the PeerJS library, which did not load.');
+  netLeave(true); setMode('round'); const code = roomCode(); const peer = new Peer('pvc-' + code + '-h', PEER_OPTS); NET.peer = peer; NET.code = code; NET.host = true; netStatus('Opening a room…');
+  peer.on('open', id => { NET.id = id; NET.players.set(id, { id, name: NET.name, role: G.role }); updateLobby(); });
+  peer.on('connection', conn => hookConn(conn));
+  peer.on('call', onCall);
+  peer.on('error', e => { if (e.type === 'unavailable-id') hostRoom(); else { netStatus('Room error: ' + e.type + '. Check your connection and try again.'); if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') netLeave(true); } });
+  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+}
+function joinRoom(code) {
+  if (typeof Peer === 'undefined') return netStatus('Multiplayer needs the PeerJS library, which did not load.');
+  code = (code || '').trim().toUpperCase(); if (code.length !== 4) return netStatus('Room codes are 4 characters.');
+  netLeave(true); setMode('round'); const peer = new Peer(PEER_OPTS); NET.peer = peer; NET.code = code; NET.client = true; netStatus('Joining ' + code + '…');
+  peer.on('open', id => { NET.id = id; const conn = peer.connect('pvc-' + code + '-h', { reliable: true, serialization: 'json', metadata: { name: NET.name, role: G.role } }); NET.hostConn = conn; hookConn(conn); });
+  peer.on('call', onCall);
+  peer.on('error', e => { if (e.type === 'peer-unavailable') { netLeave(true); netStatus('No room ' + code + ' is open.'); } else { netStatus('Connection error: ' + e.type + '.'); if (e.type !== 'disconnected') netLeave(true); } });
+  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+}
+function hookConn(conn) {
+  conn.on('open', () => {
+    if (NET.host) { NET.conns.set(conn.peer, conn); const md = conn.metadata || {}; NET.players.set(conn.peer, { id: conn.peer, name: String(md.name || 'Player').slice(0, 12), role: md.role === 'cat' ? 'cat' : 'pigeon' }); updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); if (G.running) addLatePlayer(conn); voiceSync(); }
+    else updateLobby();
+  });
+  conn.on('data', d => { if (d && typeof d === 'object') onData(conn, d); });
+  conn.on('close', () => onClose(conn)); conn.on('error', () => onClose(conn));
+}
+function onClose(conn) {
+  if (NET.host) {
+    if (!NET.conns.has(conn.peer)) return; NET.conns.delete(conn.peer); const pl = NET.players.get(conn.peer); NET.players.delete(conn.peer);
+    const e = playerEntity(conn.peer); if (e) { e.remote = false; e.owner = null; delete e.netPos; if (e.label) { e.mesh.remove(e.label); e.label = null; } if (e === G.cat) { e.isPlayer = false; e.state = 'stalk'; e.target = null; } }   // the AI takes over their creature
+    if (pl && G.running) say(`${pl.name} left.`, 2); updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() });
+  } else if (NET.client && conn === NET.hostConn) {
+    netLeave(true, 'Lost the host.'); netStatus('The host left the room.');
+  }
+}
+function onData(conn, d) {
+  if (NET.host) {
+    const pl = NET.players.get(conn.peer); if (!pl) return;
+    if (d.t === 'me') { const e = playerEntity(conn.peer); if (e && Array.isArray(d.s)) { if (e === G.cat) setCatState(e, d.s); else setPigState(e, d.s); } }
+    else if (d.t === 'role') { if (!G.running) { pl.role = d.role === 'cat' ? 'cat' : 'pigeon'; updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); } }
+    else if (d.t === 'voice') { pl.voice = !!d.on; updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); voiceSync(); }
+    else if (d.t === 'ev') { applyEvent(d, conn.peer); netBroadcast(d, conn.peer); }
+  } else {
+    if (d.t === 'lobby') { NET.players.clear(); for (const p of d.players || []) NET.players.set(p.id, p); updateLobby(); voiceSync(); }
+    else if (d.t === 'start') { NET.pending = d.round; if (NET.ready) netBegin(); else updateLobby(); }
+    else if (d.t === 'roster') { if (G.running) for (let i = G.pigeons.length; i < d.pigeons.length; i++) spawnPigeon(false, d.pigeons[i]); }
+    else if (d.t === 'snap') { if (G.running) applySnap(d); }
+    else if (d.t === 'ev') applyEvent(d, conn.peer);
+    else if (d.t === 'end') { if (G.running) { G.left = 0; checkEnd(); } }
+  }
+}
+function netBegin() { const d = NET.pending; if (!d) return; NET.pending = null; const me = d.players[NET.id]; if (me) setRole(me.role); G.mode = 'round'; startRound(G.inVR, d); }
+function addLatePlayer(conn) {   // someone joined a round in progress: they get a pigeon
+  const pl = NET.players.get(conn.peer); pl.role = 'pigeon'; const d = G.roundDesc; d.players[pl.id] = { name: pl.name, role: 'pigeon' };
+  const pos = randomGroundSpot(6); const pd = { kind: PLUMAGE_POOL[Math.floor(Math.random() * PLUMAGE_POOL.length)], name: pl.name, owner: pl.id, pos: [r2(pos.x), 0, r2(pos.z)] }; d.pigeons.push(pd); spawnPigeon(false, pd);
+  netSend(conn, { t: 'start', round: d }); netBroadcast({ t: 'roster', pigeons: d.pigeons }, pl.id); say(`${pl.name} joined the flock.`, 2);
+}
+function buildRound() {   // the host (or a solo player) lays out the round: who is what, where the crumbs are
+  const spot = (min) => { const p = randomGroundSpot(min); return [r2(p.x), r2(p.y), r2(p.z)]; };
+  const food = []; for (let i = 0; i < CFG.foodCount; i++) food.push(spot(0));
+  const players = {}; const ids = [NET.id, ...[...NET.players.keys()].filter(i => i !== NET.id)];
+  for (const id of ids) { const p = NET.players.get(id); players[id] = { name: p ? p.name : (NET.name || 'You'), role: p ? p.role : G.role }; }
+  let catOwner = null; for (const id of ids) if (players[id].role === 'cat') { if (!catOwner) catOwner = id; else players[id].role = 'pigeon'; }   // one cat: the host's pick wins, then first come
+  const kinds = ['blue', 'white', 'red', 'pied', 'checker', 'dark']; let k = 0; const pigeons = [];
+  for (const id of ids) if (players[id].role === 'pigeon') pigeons.push({ kind: kinds[k++ % kinds.length], name: players[id].name, owner: id, pos: spot(0) });
+  const n = catOwner ? CFG.pigeonCount : CFG.pigeonCount + 1; for (let i = 0; i < n; i++) pigeons.push({ kind: PLUMAGE_POOL[Math.floor(Math.random() * PLUMAGE_POOL.length)], name: PIGEON_NAMES[i % PIGEON_NAMES.length], owner: null, pos: spot(6) });
+  return { players, food, pigeons, cat: { owner: catOwner, name: catOwner ? players[catOwner].name : 'Cat', pos: catOwner ? [0, 0, 30] : [Math.random() > 0.5 ? 38 : -38, 0, 24] }, humans: CFG.humanCount };
+}
+// wire formats: short arrays, two decimals
+const HSTATES = ['walk', 'jog', 'sit', 'chat', 'look'];
+function pigState(p, mine) {
+  const hs = Math.hypot(p.vel.x, p.vel.z); const yaw = mine ? (p.state === 'fly' && hs > 0.5 ? Math.atan2(-p.vel.x, -p.vel.z) : headYaw()) : p.yaw;
+  return [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(yaw), r2(p.vel.x), r2(p.vel.y), r2(p.vel.z), p.state === 'fly' ? 1 : 0, mine ? (p.hopping ? 0.5 : 0) : r2(p.hop || 0), mine ? (p.peckT > 0 ? 1.57 : 0) : r2(p.peck || 0), p.alive ? 1 : 0, p.glideNow ? 1 : 0, p.food | 0];
+}
+function setPigState(p, s) {
+  if (!p.netPos) p.netPos = new THREE.Vector3(); p.netPos.set(s[0], s[1], s[2]); p.netYaw = s[3]; p.vel.set(s[4], s[5], s[6]); p.state = s[7] ? 'fly' : 'ground'; p.hop = s[8]; p.peck = s[9]; p.glideNow = !!s[11]; p.food = s[12] | 0;
+  if (!s[10] && p.alive) { p.alive = false; p.mesh.visible = false; if (p.isPlayer) { G.alive = false; say('The cat got you! Watch the rest of the round.', 4); } }
+}
+function catState(c, mine) {
+  return [r2(c.pos.x), r2(c.pos.y), r2(c.pos.z), r2(mine ? headYaw() : c.yaw), r2(c.vel.x), r2(c.vel.y), r2(c.vel.z), c.state || 'stalk', r2(c.speedNow || 0), c.charge > 0 && c.held ? 1 : 0, c.stunT > 0 ? 1 : 0, c.caught | 0];
+}
+function setCatState(c, s) {
+  if (!c.netPos) c.netPos = new THREE.Vector3(); c.netPos.set(s[0], s[1], s[2]); c.netYaw = s[3]; c.vel.set(s[4], s[5], s[6]); c.state = String(s[7]); c.speedNow = s[8]; c.charge = s[9]; c.held = !!s[9]; c.stunT = s[10] ? 1 : 0; c.caught = s[11] | 0;
+}
+function buildSnap() {
+  return { t: 'snap', left: r2(G.left), pig: G.pigeons.map(p => pigState(p, p.isPlayer)), cat: G.cat ? catState(G.cat, G.cat.isPlayer) : null,
+    hum: G.humans.map(h => [r2(h.pos.x), r2(h.pos.y), r2(h.pos.z), r2(h.yaw), Math.max(0, HSTATES.indexOf(h.state)), h.speed > 0.05 ? 1 : 0]),
+    food: G.food.map(f => f.taken ? 0 : [r2(f.pos.x), r2(f.pos.y), r2(f.pos.z)]) };
+}
+function applySnap(d) {
+  G.left = d.left;
+  d.pig.forEach((s, i) => { const p = G.pigeons[i]; if (!p) return; if (p.isPlayer) { if (!s[10] && p.alive) setPigState(p, s); return; } setPigState(p, s); });
+  if (d.cat && G.cat && !G.cat.isPlayer) setCatState(G.cat, d.cat);
+  d.hum.forEach((s, i) => { const h = G.humans[i]; if (!h) return; if (!h.netPos) { h.netPos = new THREE.Vector3(); h.pos.set(s[0], s[1], s[2]); h.yaw = s[3]; } h.netPos.set(s[0], s[1], s[2]); h.netYaw = s[3]; h.state = HSTATES[s[4]] || 'walk'; h.netMoving = !!s[5]; h.speed = s[5] ? 1 : 0; });
+  d.food.forEach((s, i) => { const f = G.food[i]; if (!f) return; if (!s) { if (!f.taken) { f.taken = true; f.mesh.visible = false; } } else { if (f.taken) { f.taken = false; f.mesh.visible = true; } f.pos.set(s[0], s[1], s[2]); f.mesh.position.copy(f.pos); } });
+}
+function applyEvent(m, from) {
+  if (m.k === 'eat') { const f = G.food[m.f]; if (f && !f.taken) { f.taken = true; f.mesh.visible = false; if (NET.host) setTimeout(() => respawnFood(f), 9000); } }
+  else if (m.k === 'poop') { launchPoop(new THREE.Vector3(m.p[0], m.p[1], m.p[2]), new THREE.Vector3(m.v[0], m.v[1], m.v[2]), true); }
+  else if (m.k === 'hit') {
+    const c = G.cat; if (!c) return;
+    if (m.w === 'cat' && (c.isPlayer || (NET.host && !c.remote))) { c.stunT = CFG.poopStun; c.state = c.state === 'pounce' ? 'stalk' : c.state; if (c.isPlayer) { say('Splat! A pigeon got you.', 2); c.flash = 1; } }
+    else if (m.w === 'pig') { const q = G.pigeons[m.id]; if (q && q.isPlayer) say('Splat! Someone bombed you.', 2); else if (q && NET.host && !q.remote) q.fear = Math.max(q.fear, 1.2); }
+  }
+  else if (m.k === 'caught') { const p = G.pigeons[m.id]; if (p && p.alive && G.cat) catchPigeon(G.cat, p, true); }
+}
+function driveEnt(e, dt) {   // smooth toward the last reported position, carried forward by its velocity
+  const k = Math.min(1, dt * 10); e.pos.lerp(e.netPos, k); if (e.vel) e.netPos.addScaledVector(e.vel, dt); e.yaw += wrapAngle((e.netYaw ?? e.yaw) - e.yaw) * k;
+}
+function netTick(dt) {
+  if (!netActive()) { voiceTick(); return; }
+  for (const p of G.pigeons) if (p.netPos && (NET.client ? !p.isPlayer : p.remote)) { driveEnt(p, dt); const m = p.mesh; m.position.copy(p.pos); m.rotation.y = p.yaw; animatePigeon(p, m, dt); sizeLabel(p); }
+  const c = G.cat; if (c && c.netPos && (NET.client ? !c.isPlayer : c.remote)) { driveEnt(c, dt); const m = c.mesh; m.position.copy(c.pos); m.rotation.y = c.yaw; animateCat(c, m, dt); sizeLabel(c); }
+  if (NET.client) for (const h of G.humans) if (h.netPos) { driveEnt(h, dt); const m = h.mesh; m.rotation.order = 'YXZ'; m.position.copy(h.pos); m.rotation.y = h.yaw; m.rotation.x = 0; animateHuman(h, m, dt, h.netMoving); }
+  NET.acc += dt; const period = NET.host ? 1 / 15 : 1 / 20;
+  if (NET.acc >= period) { NET.acc = 0; if (NET.host) netBroadcast(buildSnap()); else if (G.me) netSend(NET.hostConn, { t: 'me', s: G.me === G.cat ? catState(G.me, true) : pigState(G.me, true) }); }
+  voiceTick();
+}
+function makeLabel(text) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d'); x.font = 'bold 40px system-ui, sans-serif'; x.textAlign = 'center';
+  x.fillStyle = 'rgba(0,0,0,0.45)'; x.beginPath(); x.roundRect(8, 6, 240, 52, 14); x.fill(); x.fillStyle = '#fff'; x.fillText(String(text).slice(0, 12), 128, 44);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true })); sp.scale.set(0.36, 0.09, 1); sp.renderOrder = 998; return sp;
+}
+function attachLabel(e, text, y) { if (e.label) e.mesh.remove(e.label); e.label = makeLabel(text); e.label.position.y = y; e.mesh.add(e.label); }
+function sizeLabel(e) { if (!e.label) return; const k = 1 / rig.scale.x; e.label.scale.set(0.36 * k, 0.09 * k, 1); }   // sprites are offset in view space, so the player's scale would shrink them
+
+// Voice: a WebRTC call between every pair of players who can hear each other. Who places the call is fixed so two players never
+// call each other at once: whoever has a microphone calls, and when both do, the lower peer id does. Each voice plays from that
+// player's creature through a panner, so it fades with distance and comes from their side.
+const VOICE = { stream: null, calls: new Map(), nodes: new Map(), closing: new Set() };
+async function voiceSet(on) {
+  if (on) {
+    if (!navigator.mediaDevices?.getUserMedia) { netEl('netVoice').checked = false; return netStatus('No microphone access in this browser.'); }
+    try { VOICE.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }); }
+    catch (e) { netEl('netVoice').checked = false; return netStatus('Microphone blocked: ' + (e.message || e)); }
+    audioInit();
+  } else {
+    if (VOICE.stream) for (const t of VOICE.stream.getTracks()) t.stop(); VOICE.stream = null;
+    for (const c of [...VOICE.calls.values()]) if (c.outgoing) voiceHangUp(c.peer);
+  }
+  const me = NET.players.get(NET.id); if (me) me.voice = !!VOICE.stream;
+  if (NET.host) { updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); } else if (NET.client) netSend(NET.hostConn, { t: 'voice', on: !!VOICE.stream });
+  voiceSync();
+}
+function voiceHangUp(id) { const c = VOICE.calls.get(id); if (!c) return; VOICE.calls.delete(id); VOICE.closing.add(id); try { c.close(); } catch (e) {} detachVoice(id); }
+function voiceSync() {
+  if (!NET.peer || !netActive()) return;
+  for (const pl of NET.players.values()) {
+    if (pl.id === NET.id) continue; const ex = VOICE.calls.get(pl.id); const theirs = !!pl.voice, mine = !!VOICE.stream;
+    const iCall = mine && (!theirs || NET.id < pl.id);
+    if (!iCall) continue;   // nothing to send, or they place this call
+    if (ex && ex.outgoing && ex.theirVoice === theirs) continue;   // already talking on the right terms
+    if (ex) voiceHangUp(pl.id);   // an old call, made before one of us switched the microphone on: start over with both streams
+    try { const call = NET.peer.call(pl.id, VOICE.stream); if (call) { call.outgoing = true; call.theirVoice = theirs; hookCall(call); } } catch (e) {}
+  }
+}
+function onCall(call) {
+  if (VOICE.calls.has(call.peer)) voiceHangUp(call.peer);
+  try { call.answer(VOICE.stream || undefined); } catch (e) { return; } call.outgoing = false; hookCall(call);
+}
+function hookCall(call) {
+  VOICE.calls.set(call.peer, call);
+  call.on('stream', s => attachVoice(call.peer, s));
+  call.on('close', () => { VOICE.closing.delete(call.peer); if (VOICE.calls.get(call.peer) !== call) return; VOICE.calls.delete(call.peer); detachVoice(call.peer); setTimeout(voiceSync, 600); });
+  call.on('error', () => {});
+}
+function attachVoice(id, stream) {
+  audioInit(); const ctx = AU.ctx; if (!ctx) return; detachVoice(id);
+  const el = document.createElement('audio'); el.srcObject = stream; el.muted = true; el.autoplay = true; el.play?.().catch(() => {});   // Chrome only pumps a remote stream into Web Audio once an element plays it
+  const src = ctx.createMediaStreamSource(stream); const gain = ctx.createGain(); const pan = ctx.createPanner();
+  pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = 2; pan.maxDistance = 60; pan.rolloffFactor = 1; src.connect(gain); gain.connect(pan); pan.connect(ctx.destination);
+  VOICE.nodes.set(id, { el, src, gain, pan });
+}
+function detachVoice(id) { const n = VOICE.nodes.get(id); if (!n) return; try { n.src.disconnect(); n.gain.disconnect(); n.pan.disconnect(); n.el.srcObject = null; } catch (e) {} VOICE.nodes.delete(id); }
+const setP = (p, x, y, z, t) => { if (p.positionX) { p.positionX.setTargetAtTime(x, t, 0.05); p.positionY.setTargetAtTime(y, t, 0.05); p.positionZ.setTargetAtTime(z, t, 0.05); } else p.setPosition(x, y, z); };
+function voiceTick() {
+  const ctx = AU.ctx; if (!ctx || !VOICE.nodes.size) return; const t = ctx.currentTime, L = ctx.listener;
+  camera.getWorldPosition(tmpV); camera.getWorldDirection(tmpV2); camera.getWorldQuaternion(tmpQ); tmpV3.set(0, 1, 0).applyQuaternion(tmpQ);
+  setP(L, tmpV.x, tmpV.y, tmpV.z, t);
+  if (L.forwardX) { L.forwardX.setTargetAtTime(tmpV2.x, t, 0.05); L.forwardY.setTargetAtTime(tmpV2.y, t, 0.05); L.forwardZ.setTargetAtTime(tmpV2.z, t, 0.05); L.upX.setTargetAtTime(tmpV3.x, t, 0.05); L.upY.setTargetAtTime(tmpV3.y, t, 0.05); L.upZ.setTargetAtTime(tmpV3.z, t, 0.05); } else L.setOrientation(tmpV2.x, tmpV2.y, tmpV2.z, tmpV3.x, tmpV3.y, tmpV3.z);
+  for (const [id, n] of VOICE.nodes) {
+    const e = G.running ? playerEntity(id) : null;
+    if (e) { setP(n.pan, e.pos.x, e.pos.y + 0.15, e.pos.z, t); n.gain.gain.setTargetAtTime(e.pos.distanceTo(tmpV) > 45 ? 0 : 1, t, 0.1); }
+    else { setP(n.pan, tmpV.x, tmpV.y, tmpV.z, t); n.gain.gain.setTargetAtTime(0.6, t, 0.1); }   // in the lobby everyone is in the room with you
+  }
+}
+// lobby wiring
+NET.name = (localStorage.getItem('pvc-name') || '').slice(0, 12); netEl('netName').value = NET.name;
+netEl('netName').oninput = () => { NET.name = netEl('netName').value.trim().slice(0, 12); localStorage.setItem('pvc-name', NET.name); const me = NET.players.get(NET.id); if (me) { me.name = NET.name; if (NET.host) { updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); } } };
+const needName = () => { if (!NET.name) { NET.name = 'Player' + Math.floor(Math.random() * 90 + 10); netEl('netName').value = NET.name; } };
+netEl('btnHost').onclick = () => { needName(); audioInit(); hostRoom(); };
+netEl('btnJoin').onclick = () => { needName(); audioInit(); joinRoom(netEl('netCode').value); };
+netEl('netCode').onkeydown = e => { if (e.key === 'Enter') netEl('btnJoin').click(); };
+netEl('btnLeave').onclick = () => netLeave();
+netEl('netVoice').onchange = e => { audioInit(); voiceSet(e.target.checked); };
+window.__pvcNet = { NET, VOICE, hostRoom, joinRoom, netLeave, buildRound, applySnap, buildSnap, voiceSet };
+
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
   ? 'VR: swing both arms down to flap: a couple of strokes gets you up and going. Then hold your arms out and glide: you fly where you look, so turn your head to carve a turn, look up to climb, look down to dive for speed. Drop a hand to bank that way. Flap now and then to keep your height. Tilt your hands well back as you stroke to hover or fly backward; stroke harder on one side to bank. Airborne, the right stick only looks around. Land on anything. On foot you hop: push the left stick for one hop and push again for the next, flick the right stick for a hop-turn. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide (<code>A</code>/<code>D</code> bank), hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> hop (one press, one hop), look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
-  : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
+  : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {}
+  if (NET.client) netSend(NET.hostConn, { t: 'role', role: r }); const mine = NET.players.get(NET.id); if (mine && NET.host) { mine.role = r; updateLobby(); netBroadcast({ t: 'lobby', players: lobbyList() }); } }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
-function setMode(m) { G.mode = m; for (const [id, k] of [['modeRound', 'round'], ['modeTrain', 'training'], ['modeTune', 'tuner']]) document.getElementById(id).classList.toggle('sel', m === k); }
+function setMode(m) { if (netActive() && m !== 'round') { netStatus('Training and the tuner are solo: leave the room first.'); return; } G.mode = m; for (const [id, k] of [['modeRound', 'round'], ['modeTrain', 'training'], ['modeTune', 'tuner']]) document.getElementById(id).classList.toggle('sel', m === k); }
 document.getElementById('modeRound').onclick = () => setMode('round'); document.getElementById('modeTrain').onclick = () => setMode('training'); document.getElementById('modeTune').onclick = () => setMode('tuner'); G.mode = 'round';
 loadTuning(); updateTuneNote();
-btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
+btnDesk.onclick = () => { audioInit(); if (NET.client) { NET.ready = true; G.inVR = false; overlay.style.display = 'none'; if (NET.pending) netBegin(); else say('Waiting for the host to start…', 1e9); } else startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
 document.getElementById('btnAgain').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); endEl.style.display = 'none'; overlay.style.display = 'flex'; G.inVR = false; hud.style.display = 'none'; hudPanel.visible = false; };
 
 async function checkVR() {
@@ -1607,15 +1867,16 @@ btnVR.onclick = async () => {
   audioInit();
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
-    session.addEventListener('end', () => { G.inVR = false; G.running = false; hudPanel.visible = false; overlay.style.display = 'flex'; hud.style.display = 'none'; });
+    session.addEventListener('end', () => { G.inVR = false; G.running = false; NET.ready = false; hudPanel.visible = false; overlay.style.display = 'flex'; hud.style.display = 'none'; updateLobby(); });
     await renderer.xr.setSession(session); renderer.xr.setReferenceSpaceType('local-floor');
-    startRound(true);
+    if (NET.client) { G.inVR = true; NET.ready = true; overlay.style.display = 'none'; if (NET.pending) netBegin(); else { rig.scale.setScalar(1); rig.rotation.y = 0; rig.position.set(0, 0, 30); camera.position.set(0, 0, 0); hudPanel.visible = true; drawHUDLines('Room ' + NET.code, 'Waiting for the host to start…', '', false); } }
+    else startRound(true);
   } catch (e) { btnVR.textContent = 'Could not start VR: ' + (e.message || e); btnVR.disabled = true; }
 };
 checkVR();
 const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
-window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman, startTraining, COURSES, startTuner, TUNER, loadTuning, resetTuning, CFG_DEFAULTS };
+window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman, startTraining, COURSES, startTuner, TUNER, loadTuning, resetTuning, CFG_DEFAULTS, catchPigeon, say };
 </script>
 </body>
 </html>

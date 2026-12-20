@@ -51,6 +51,12 @@ solid ground. Every perch the pigeons use can be reached with practice.
 On desktop the cat keeps its momentum, claws a short wall-run up any wall it meets in the air and mantles onto ledges
 within reach. Only the column shaft is too smooth to climb on desktop.
 
+## Play together
+
+On the start card, type a name, press **Host a room** and send friends the 4-letter code. They type it and press **Join**. Everyone picks a role on their own card (one cat per room: the host's choice wins, then first come), presses **Enter VR and wait** or **Wait on desktop**, and the host starts the round. Joining a round already running puts you in as a pigeon. Tick **Voice chat** to talk: you hear the players near you, from the direction they are in, and nobody beyond about 45 m.
+
+There is no game server. The host's browser runs the world and relays state over WebRTC; the only outside piece is the public PeerJS signalling service, which pairs browsers up. To use your own, run `npx peerjs --port 9000 --path /pvc` somewhere reachable and open the game with `?peer=yourhost:9000/pvc`. Players behind strict NATs may fail to connect (no TURN relay is configured). Use the GitHub Pages link for multiplayer: the microphone and the signalling socket are not available inside the claude.ai artifact frame.
+
 ## Develop
 
 Everything is in `index.html`: one unbundled ES module using Three.js from a CDN.
@@ -75,6 +81,6 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] Training mode: a step-by-step course for each role (take off, climb, forward flight, glide, carve, bank left and right, dive, pull up, hover, fly backward, perch, hop, peck; walk, run, stalk, leap, jump onto things, climb, get up high, catch) with live flight numbers on the HUD
 - [x] Proper pigeon, cat and people models: smooth painted bodies, six feral plumages with wing bars and neck sheen, wings that fold along the flank, a tabby cat with a walking gait, crouch, leap stretch, swishing tail and ears that flatten
 - [x] People with faces, hair, hats, beards, scarves and backpacks in different heights and builds; proper walk and jog cycles, elbows, hands in laps when sitting
-- [ ] Multiplayer: shared positions and game state over WebRTC
-- [ ] Proximity voice chat with distance falloff
+- [x] Multiplayer: host a room, friends join with a 4-letter code. The host's browser is the server: it runs the flock, the cat when nobody plays it, the people and the clock, and relays everyone's creature over WebRTC. One cat per room, any number of pigeons, join a round in progress, caught pigeons fly on as ghosts, players who leave hand their creature to the AI
+- [x] Proximity voice chat: each voice plays from that player's creature with distance falloff and direction
 - [ ] Cosmetics
