@@ -67,6 +67,7 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] Poop meter, bombsight and trajectory preview, splats, cat stun
 - [x] Cat parkour: momentum, charged leaps, wall-runs, mantles, wall kicks, pole climbing on a grip budget
 - [x] VR cat: Gorilla Tag paw locomotion, climbing by grabbing, paw-swipe catches
+- [x] AI cat climbs walls and posts, leaps onto perches, gives up on what it cannot reach
 - [ ] Multiplayer: shared positions and game state over WebRTC
 - [ ] Proximity voice chat with distance falloff
 - [ ] Cosmetics
