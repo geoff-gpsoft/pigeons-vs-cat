@@ -687,28 +687,76 @@ function endRound(title, sub) {
 // ───────────────────────────── People ─────────────────────────────
 // Tourists and Londoners: they stroll, jog, sit on the benches and stand about chatting. They ignore the cat, but a person's
 // body blocks a pigeon's view of it, so a stalking cat can use the crowd as cover. Pigeons underfoot flutter out of the way.
-const COATS = [0x2f4f8f, 0x8f2f2f, 0x3a6b3a, 0xd8c07a, 0x444a55, 0xb86a3a, 0x7a3a8f, 0xe0e0e0, 0x222222, 0x3aa0b8];
-const TROUSERS = [0x2a2d3a, 0x4a3a2a, 0x334455, 0x202020, 0x6a6a72];
+const COATS = [0x2f4f8f, 0x8f2f2f, 0x3a6b3a, 0xd8c07a, 0x444a55, 0xb86a3a, 0x7a3a8f, 0xe0e0e0, 0x222222, 0x3aa0b8, 0xc9a86a, 0x6b4a3a];
+const TROUSERS = [0x2a2d3a, 0x4a3a2a, 0x334455, 0x202020, 0x6a6a72, 0x8a7a66, 0x1f2a44];
+const SKINS = [0xf1c9a5, 0xe0ac86, 0xc68642, 0xa0683c, 0x8d5524, 0x5c3a1e, 0xffdbac, 0xd9a07a];
+const HAIRS = [0x1b1410, 0x3a2416, 0x6b4423, 0xb8863b, 0xd9b36a, 0x8a8a8a, 0xe8e2d6, 0x8f2f2f];
+const latheY = (stations, segs = 16) => new THREE.LatheGeometry(stations.map(([y, r]) => new THREE.Vector2(r, y)), segs);   // stations bottom to top
+// A person: a flattened lathe torso with an open collar or buttons, a head with nose, ears, eyes and one of several hair or hat
+// styles, maybe a beard, scarf or backpack; arms with elbows, legs with knees, shoes. They face -z. Everyone is a slightly
+// different height and build. Each rigid piece is one merged, vertex-painted mesh.
 function makeHuman() {
-  const g = new THREE.Group(); const coat = M(COATS[Math.floor(Math.random() * COATS.length)]), legs = M(TROUSERS[Math.floor(Math.random() * TROUSERS.length)]);
-  const skin = M([0xf1c9a5, 0xc68642, 0x8d5524, 0xffdbac, 0x5c3a1e][Math.floor(Math.random() * 5)]);
-  const u = g.userData; u.legs = []; u.arms = [];
-  for (const sgn of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(sgn * 0.1, 0.82, 0); g.add(hip);
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.42, 0.16), legs); thigh.position.y = -0.21; thigh.castShadow = true; hip.add(thigh);
-    const knee = new THREE.Group(); knee.position.y = -0.42; hip.add(knee);
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.4, 0.14), legs); shin.position.y = -0.2; knee.add(shin);
-    u.legs.push({ hip, knee });
-    const sh = new THREE.Group(); sh.position.set(sgn * 0.27, 1.36, 0); g.add(sh);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.58, 0.1), coat); arm.position.y = -0.29; sh.add(arm);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), skin); hand.position.y = -0.6; sh.add(hand);
-    u.arms.push(sh);
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const g = new THREE.Group(); const u = g.userData; u.legs = []; u.arms = []; u.elbows = [];
+  const coat = col(pick(COATS)), trouser = col(pick(TROUSERS)), skin = col(pick(SKINS)), hair = col(pick(HAIRS)), shoe = col(pick([0x1a1a1a, 0x3a2a1a, 0xdedede, 0x5a3a2a])), shirt = col(pick([0xffffff, 0xd8e4f0, 0xf0d8a0, 0x9fc5e8, 0xf6b5c0]));
+  const dark = col(0x1a1410); const wide = 0.9 + Math.random() * 0.25; u.tall = 0.92 + Math.random() * 0.16; g.scale.set(wide, u.tall, wide);
+  // torso and neck
+  const torsoGeo = latheY([[0.8, 0.14], [0.86, 0.165], [0.95, 0.15], [1.08, 0.165], [1.2, 0.185], [1.3, 0.195], [1.37, 0.16], [1.4, 0.08]], 18); torsoGeo.scale(1, 1, 0.62);
+  const openCollar = Math.random() < 0.6;
+  const tp = [paint(torsoGeo, (c, x, y, z, nx, ny, nz) => { c.copy(coat); if (openCollar && nz < -0.4 && y > 1.16) c.lerp(shirt, smooth01(0.025, -0.005, Math.abs(x) - (y - 1.16) * 0.5 - 0.01)); })];
+  if (!openCollar) for (const [y, z] of [[1.0, -0.102], [1.1, -0.11], [1.2, -0.118]]) tp.push(paint(place(new THREE.SphereGeometry(0.012, 6, 5), { p: [0, y, z] }), dark));
+  tp.push(paint(place(new THREE.CylinderGeometry(0.052, 0.06, 0.12, 12), { p: [0, 1.43, 0] }), skin));
+  if (Math.random() < 0.3) tp.push(paint(place(new THREE.TorusGeometry(0.085, 0.03, 8, 16), { p: [0, 1.4, -0.01], r: [Math.PI / 2, 0, 0] }), col(pick([0xc0262e, 0xe8b23a, 0x2f8f5f, 0xeeeeee, 0x4a2a8f]))));
+  if (Math.random() < 0.25) tp.push(paint(place(new THREE.BoxGeometry(0.3, 0.36, 0.14), { p: [0, 1.12, 0.17] }), col(pick([0x2a2a2a, 0x8f2f2f, 0x2f4f8f, 0x6b8f3a]))));
+  const torso = new THREE.Mesh(merge(tp), furMat); torso.castShadow = true; g.add(torso);
+  // head on a pivot at the neck
+  const head = new THREE.Group(); head.position.y = 1.48; g.add(head); u.head = head;
+  const hp = [paint(place(new THREE.SphereGeometry(0.1, 16, 12), { p: [0, 0.11, 0], s: [0.9, 1.12, 1] }), skin),
+    paint(place(new THREE.SphereGeometry(0.02, 8, 6), { p: [0, 0.09, -0.095], s: [0.8, 1, 1] }), skin),
+    ...[-1, 1].map(s => paint(place(new THREE.SphereGeometry(0.022, 8, 6), { p: [s * 0.088, 0.1, 0], s: [0.5, 1, 0.8] }), skin)),
+    ...[-1, 1].map(s => paint(place(new THREE.SphereGeometry(0.011, 8, 6), { p: [s * 0.035, 0.125, -0.088] }), dark))];
+  const style = Math.random(), hatCol = col(pick([0x993333, 0x224466, 0x111111, 0xeeeeee, 0xd8c07a]));
+  if (style < 0.45) hp.push(paint(place(new THREE.SphereGeometry(0.105, 14, 10, 0, Math.PI * 2, 0, 1.6), { p: [0, 0.115, 0.012], s: [1.0, 1.16, 1.08], r: [0.45, 0, 0] }), hair));
+  else if (style < 0.62) hp.push(paint(place(new THREE.SphereGeometry(0.105, 14, 10, 0, Math.PI * 2, 0, 1.6), { p: [0, 0.115, 0.012], s: [1.0, 1.16, 1.08], r: [0.35, 0, 0] }), hair),
+    paint(place(new THREE.SphereGeometry(0.108, 14, 10, Math.PI * 1.5 + 0.9, Math.PI * 2 - 1.8, 0.9, 1.6), { p: [0, 0.11, 0.02], s: [1.02, 1.2, 1.1] }), hair));
+  else if (style < 0.78) hp.push(paint(place(new THREE.SphereGeometry(0.108, 14, 10, 0, Math.PI * 2, 0, 1.45), { p: [0, 0.13, 0], s: [1.0, 1.1, 1.07] }), hatCol), paint(place(new THREE.SphereGeometry(0.03, 8, 6), { p: [0, 0.245, 0] }), col(0xeeeeee)));
+  else if (style < 0.92) hp.push(paint(place(new THREE.SphereGeometry(0.106, 14, 10, 0, Math.PI * 2, 0, 1.3), { p: [0, 0.12, 0.005], s: [0.98, 1.04, 1.06] }), hatCol), paint(place(new THREE.BoxGeometry(0.14, 0.012, 0.09), { p: [0, 0.14, -0.135], r: [0.15, 0, 0] }), hatCol));
+  if (Math.random() < 0.25) hp.push(paint(place(new THREE.SphereGeometry(0.1, 12, 6, Math.PI * 1.5 - 0.75, 1.5, 1.75, 1.0), { p: [0, 0.1, -0.012], s: [0.9, 1.05, 0.98] }), hair));
+  const headMesh = new THREE.Mesh(merge(hp), furMat); headMesh.castShadow = true; head.add(headMesh);
+  // limbs
+  for (const s of [-1, 1]) {
+    const sh = new THREE.Group(); sh.position.set(s * 0.21, 1.32, 0); g.add(sh); u.arms.push(sh);
+    sh.add(new THREE.Mesh(paint(place(new THREE.CylinderGeometry(0.048, 0.042, 0.3, 10), { p: [0, -0.15, 0] }), coat), furMat));
+    const el = new THREE.Group(); el.position.y = -0.3; sh.add(el); u.elbows.push(el);
+    el.add(new THREE.Mesh(merge([paint(place(new THREE.CylinderGeometry(0.042, 0.036, 0.27, 10), { p: [0, -0.135, 0] }), coat), paint(place(new THREE.SphereGeometry(0.045, 8, 6), { p: [0, -0.3, 0], s: [0.75, 1.2, 0.5] }), skin)]), furMat));
+    const hip = new THREE.Group(); hip.position.set(s * 0.09, 0.84, 0); g.add(hip);
+    hip.add(new THREE.Mesh(paint(place(new THREE.CylinderGeometry(0.085, 0.068, 0.42, 10), { p: [0, -0.21, 0] }), trouser), furMat));
+    const knee = new THREE.Group(); knee.position.y = -0.42; hip.add(knee); u.legs.push({ hip, knee });
+    const shin = new THREE.Mesh(merge([paint(place(new THREE.CylinderGeometry(0.064, 0.05, 0.38, 10), { p: [0, -0.19, 0] }), trouser), paint(place(new THREE.BoxGeometry(0.1, 0.06, 0.26), { p: [0, -0.39, -0.05] }), shoe)]), furMat); shin.castShadow = true; knee.add(shin);
   }
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.6, 0.24), coat); torso.position.y = 1.12; torso.castShadow = true; g.add(torso);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), skin); head.position.y = 1.56; head.castShadow = true; g.add(head); u.head = head;
-  if (Math.random() < 0.5) { const hair = new THREE.Mesh(new THREE.SphereGeometry(0.125, 10, 8, 0, 6.3, 0, 1.4), M([0x2a1a0a, 0x5a3a1a, 0xd9b36a, 0x999999][Math.floor(Math.random() * 4)])); hair.position.y = 1.58; g.add(hair); }
-  else { const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10), M([0x993333, 0x224466, 0xeeeeee][Math.floor(Math.random() * 3)])); hat.position.y = 1.66; g.add(hat); }
   return g;
+}
+// pose from state: a walk or jog with bent knees, swinging arms and a bob; sitting with hands in the lap; idle sways, chat
+// gestures and glances
+function animateHuman(h, m, dt, moving) {
+  const u = m.userData, t = G.time; m.rotation.x = 0; let bob = 0;
+  if (h.state === 'sit') {
+    m.position.y += 0.645 - 0.84 * u.tall; for (const l of u.legs) { l.hip.rotation.x = Math.PI / 2; l.knee.rotation.x = -Math.PI / 2 + 0.15; }
+    u.arms.forEach((a, i) => { a.rotation.x = 0.45; a.rotation.z = (i ? 1 : -1) * 0.1; }); for (const e of u.elbows) e.rotation.x = 1.1;
+    u.head.rotation.y = Math.sin(t * 0.6 + h.phase) * 0.35; u.head.rotation.x = 0.05;
+  } else if (moving) {
+    const jog = h.speed > 2; h.phase += dt * (jog ? 11 : 7); const amp = jog ? 0.85 : 0.5;
+    u.legs.forEach((l, i) => { const ph = h.phase + i * Math.PI; l.hip.rotation.x = Math.sin(ph) * amp; l.knee.rotation.x = -Math.max(0, Math.cos(ph)) * amp * 1.4 - (jog ? 0.3 : 0.05); });
+    u.arms.forEach((a, i) => { const ph = h.phase + i * Math.PI; a.rotation.x = -Math.sin(ph) * amp * (jog ? 0.8 : 0.55); a.rotation.z = (i ? 1 : -1) * 0.08; }); for (const e of u.elbows) e.rotation.x = jog ? 1.5 : 0.35;
+    m.rotation.x = jog ? -0.12 : 0; bob = Math.abs(Math.sin(h.phase)) * (jog ? 0.035 : 0.015); u.head.rotation.y = 0; u.head.rotation.x = 0;
+  } else {
+    for (const l of u.legs) { l.hip.rotation.x = 0; l.knee.rotation.x = -0.03; }
+    const chat = h.state === 'chat', gs = chat ? Math.sin(t * 2.2 + h.phase) : 0;
+    u.arms.forEach((a, i) => { a.rotation.x = chat ? (i ? 0.25 + gs * 0.3 : 0.1 - gs * 0.2) : 0.05; a.rotation.z = (i ? 1 : -1) * 0.1; });
+    u.elbows.forEach((e, i) => e.rotation.x = chat ? (i ? 1.3 + gs * 0.3 : 0.6) : 0.3);
+    u.head.rotation.y = chat ? Math.sin(t * 1.3 + h.phase) * 0.3 : h.state === 'look' ? 0 : Math.sin(t * 0.4 + h.phase) * 0.15; u.head.rotation.x = chat ? Math.sin(t * 3 + h.phase) * 0.06 : 0;
+  }
+  m.position.y += bob;
 }
 const BENCH_SEATS = []; // {x, z, yaw, taken}
 for (const [bx, bz, r] of [[-18, 26, 0], [18, 26, 0], [-40, -4, Math.PI / 2], [40, -4, Math.PI / 2]])
@@ -745,7 +793,7 @@ function leaveActivity(h) {
 }
 function updateHumans(dt) {
   for (const h of G.humans) {
-    const u = h.mesh.userData; const prevY = h.pos.y; h.timer -= dt; let moving = false;
+    const prevY = h.pos.y; h.timer -= dt; let moving = false;
     if (h.state === 'walk' || h.state === 'jog') {
       const to = tmpV.copy(h.dest).sub(h.pos); to.y = 0; const d = to.length();
       if (d < 0.35) { if (h.next === 'sit') { h.state = 'sit'; h.timer = 20 + Math.random() * 30; h.yaw = h.seat.yaw; h.pos.set(h.seat.x + Math.sin(h.seat.yaw) * 0.12, 0, h.seat.z + Math.cos(h.seat.yaw) * 0.12); } else if (h.next === 'chat') { h.state = 'chat'; h.timer = 20 + Math.random() * 35; } else { leaveActivity(h); pickActivity(h); } h.next = null; }
@@ -762,9 +810,7 @@ function updateHumans(dt) {
     if (h.state === 'sit') h.pos.y = 0; else { const r = resolveBody(h.pos, prevY, 0.4, 0.3); h.pos.y = r.support; }
     // pose
     const m = h.mesh; m.rotation.order = 'YXZ'; m.position.copy(h.pos); m.rotation.y = h.yaw; m.rotation.x = 0;
-    if (h.state === 'sit') { m.position.y = 0.56 - 0.82 + 0.02; for (const l of u.legs) { l.hip.rotation.x = -Math.PI / 2; l.knee.rotation.x = Math.PI / 2; } for (const a of u.arms) a.rotation.x = -0.4; }
-    else if (moving) { const sp = h.speed; h.phase += dt * (sp > 2 ? 11 : 7); const amp = sp > 2 ? 0.9 : 0.5; u.legs[0].hip.rotation.x = Math.sin(h.phase) * amp; u.legs[1].hip.rotation.x = -Math.sin(h.phase) * amp; u.legs[0].knee.rotation.x = Math.max(0, -Math.sin(h.phase)) * amp; u.legs[1].knee.rotation.x = Math.max(0, Math.sin(h.phase)) * amp; u.arms[0].rotation.x = -Math.sin(h.phase) * amp * 0.7; u.arms[1].rotation.x = Math.sin(h.phase) * amp * 0.7; m.rotation.x = sp > 2 ? -0.15 : 0; }
-    else { for (const l of u.legs) { l.hip.rotation.x = 0; l.knee.rotation.x = 0; } const g = h.state === 'chat' ? Math.sin(G.time * 2.2 + h.phase) * 0.25 : 0; u.arms[0].rotation.x = -0.1 + g; u.arms[1].rotation.x = -0.1 - g * 0.6; u.head.rotation.y = h.state === 'chat' ? Math.sin(G.time * 1.3 + h.phase) * 0.3 : 0; }
+    animateHuman(h, m, dt, moving);
   }
 }
 
@@ -1386,7 +1432,7 @@ btnVR.onclick = async () => {
 checkVR();
 const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
-window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL };
+window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman };
 </script>
 </body>
 </html>
