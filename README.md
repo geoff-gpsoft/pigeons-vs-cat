@@ -70,6 +70,7 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] AI cat climbs walls and posts, leaps onto perches, gives up on what it cannot reach
 - [x] A crowd of people who stroll, jog, sit on the benches and chat; they block pigeons' line of sight, and the cat stalks in behind them
 - [x] Pecking: look down at a crumb and pull the trigger (or F); it only works with your head down
+- [x] Proper pigeon and cat models: smooth painted bodies, six feral plumages with wing bars and neck sheen, wings that fold along the flank, a tabby cat with a walking gait, crouch, leap stretch, swishing tail and ears that flatten
 - [ ] Multiplayer: shared positions and game state over WebRTC
 - [ ] Proximity voice chat with distance falloff
 - [ ] Cosmetics

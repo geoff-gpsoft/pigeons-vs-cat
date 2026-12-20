@@ -291,43 +291,220 @@ const perchSpots = [];
 }
 
 // ───────────────────────────── Creature models ─────────────────────────────
-function makePigeon(tint) {
-  const outer = new THREE.Group(); const g = new THREE.Group(); g.rotation.y = Math.PI; outer.add(g); // models are built nose toward +z; the game's forward is -z
-  const bodyMat = tint ? M(tint) : mats.pigeonGrey;
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), bodyMat); body.scale.set(1, 0.85, 1.5); body.position.y = 0.14; body.castShadow = true; g.add(body);
-  const neck = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), mats.pigeonNeck); neck.position.set(0, 0.2, 0.14); g.add(neck);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), bodyMat); head.position.set(0, 0.26, 0.2); g.add(head);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.07, 6), mats.beak); beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.25, 0.28); g.add(beak);
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), mats.eye); e.position.set(s * 0.045, 0.28, 0.22); g.add(e); }
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.02, 0.16), mats.pigeonDark); tail.position.set(0, 0.13, -0.22); tail.rotation.x = 0.25; g.add(tail);
-  const wings = [];
-  for (const s of [-1, 1]) {
-    const pivot = new THREE.Group(); pivot.position.set(s * 0.08, 0.19, 0.0); g.add(pivot);
-    const w = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.015, 0.16), mats.pigeonDark); w.position.x = s * 0.13; w.castShadow = true; pivot.add(w);
-    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.012, 0.11), mats.pigeonGrey); tip.position.set(s * 0.3, 0, -0.02); pivot.add(tip);
-    wings.push({ pivot, s });
+// Both animals are smooth lathe bodies with painted vertex colours (belly shading, wing bars, tabby stripes), so they need
+// no textures or asset files, and each rigid part is merged into one draw call. Models are built nose toward +z inside an
+// inner group turned to face the game's forward (-z).
+const furMat = M(0xffffff, { vertexColors: true, roughness: 0.9 });
+const featherMat = M(0xffffff, { vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+const sheenMat = M(0xffffff, { vertexColors: true, roughness: 0.35, metalness: 0.3 });
+const whiskerMat = new THREE.LineBasicMaterial({ color: 0xf6f2e8, transparent: true, opacity: 0.75 });
+const smooth01 = (a, b, t) => { t = THREE.MathUtils.clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const col = h => new THREE.Color(h);
+// colour every vertex: fn(colour, x, y, z, nx, ny, nz) in the geometry's own frame, or a plain Color to paint it flat
+function paint(geo, fn) {
+  const p = geo.attributes.position, n = geo.attributes.normal, out = new Float32Array(p.count * 3), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) { if (fn.isColor) c.copy(fn); else fn(c, p.getX(i), p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)); out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(out, 3)); return geo;
+}
+// scale, then rotate about x and y, then move a geometry into place
+function place(geo, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1] } = {}) { geo.scale(...s); if (r[0]) geo.rotateX(r[0]); if (r[1]) geo.rotateY(r[1]); if (r[2]) geo.rotateZ(r[2]); geo.translate(...p); return geo; }
+// concatenate painted geometries into one
+function merge(geos) {
+  const parts = geos.map(g => g.index ? g.toNonIndexed() : g); const n = parts.reduce((a, g) => a + g.attributes.position.count, 0);
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), clr = new Float32Array(n * 3); let o = 0;
+  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); clr.set(g.attributes.color.array, o * 3); o += g.attributes.position.count; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.BufferAttribute(clr, 3)); return out;
+}
+// a smooth body of revolution along +z (nose) through [z, radius] stations, optionally taller than it is wide
+function profile(stations) { const c = new THREE.CatmullRomCurve3(stations.map(([z, r]) => new THREE.Vector3(r, z, 0)), false, 'centripetal'); return c.getPoints(stations.length * 5).map(v => new THREE.Vector2(Math.max(v.x, 0.002), v.y)); }
+function radiusAt(pts, z) { for (let i = 1; i < pts.length; i++) if (pts[i].y >= z) { const a = pts[i - 1], b = pts[i]; return THREE.MathUtils.lerp(a.x, b.x, (z - a.y) / (b.y - a.y || 1)); } return pts[pts.length - 1].x; }
+function lathe(stations, segs = 20, tall = 1) { const g = new THREE.LatheGeometry(profile(stations), segs); g.rotateX(Math.PI / 2); if (tall !== 1) g.scale(1, tall, 1); return g; }
+// a flat wing panel from [x, z] outline points (x outward, z forward), mirrored for the left side
+function panel(pts, s) { const sh = new THREE.Shape(); (s > 0 ? pts : [...pts].reverse()).forEach(([x, z], i) => i ? sh.lineTo(x * s, -z) : sh.moveTo(x * s, -z)); const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); return g; }
+
+// Feral pigeon plumages: blue bar, checker, dark, red bar, pied, white
+const PLUMAGE = {
+  blue:    { back: 0x737886, breast: 0x857480, belly: 0xb2b6bd, head: 0x5a6070, wing: 0xa6aab2, tip: 0x474a53, bars: 0x202228, rump: 0xe6e6e8, sheen: true },
+  checker: { back: 0x5a5e68, breast: 0x746a73, belly: 0x9ea2aa, head: 0x4b505c, wing: 0x62666f, tip: 0x393c44, bars: 0x202228, sheen: true },
+  dark:    { back: 0x3b3e47, breast: 0x49454d, belly: 0x5d6068, head: 0x30333b, wing: 0x42454d, tip: 0x26282e, sheen: true },
+  red:     { back: 0xa5806a, breast: 0x9a7a70, belly: 0xcdb7a4, head: 0x957767, wing: 0xc6a991, tip: 0x8a6a56, bars: 0x6e4634, rump: 0xeae2da, sheen: true },
+  pied:    { back: 0xe9e9e6, breast: 0xdcd6d6, belly: 0xefefed, head: 0x5a6070, wing: 0x8d9099, tip: 0x474a53, sheen: true },
+  white:   { back: 0xf2f2ef, breast: 0xece6e4, belly: 0xf4f4f2, head: 0xf0f0ee, wing: 0xeeeeec, tip: 0xd9d9d6 },
+};
+const PLUMAGE_POOL = ['blue', 'blue', 'blue', 'checker', 'dark', 'red', 'pied', 'white'];
+
+// one wing: a shoulder pivot with the arm panel, and a wrist pivot carrying the hand (primaries); s = -1 left, +1 right
+function makeWing(s, C) {
+  const pivot = new THREE.Group(); pivot.rotation.order = 'ZYX'; const wrist = new THREE.Group(); wrist.rotation.order = 'ZYX'; wrist.position.x = s * 0.14; pivot.add(wrist);
+  const arm = paint(panel([[0, 0], [0.14, -0.005], [0.14, -0.17], [0.06, -0.185], [0, -0.16]], s), (c, x) => c.copy(C.wing).lerp(C.tip, Math.abs(x) / 0.14 * 0.25));
+  const parts = [arm];
+  if (C.bars) for (const z of [-0.105, -0.14]) parts.push(paint(place(new THREE.BoxGeometry(0.13, 0.004, 0.016), { p: [s * 0.07, 0.002, z], r: [0, s * 0.2, 0] }), C.bars));
+  const armMesh = new THREE.Mesh(merge(parts), featherMat); armMesh.castShadow = true; pivot.add(armMesh);
+  const hand = paint(panel([[0, 0], [0.1, -0.01], [0.19, -0.05], [0.19, -0.09], [0.145, -0.115], [0.155, -0.135], [0.095, -0.15], [0.1, -0.167], [0, -0.167]], s), (c, x) => c.copy(C.wing).lerp(C.tip, 0.25 + Math.abs(x) / 0.19 * 0.75));
+  const handMesh = new THREE.Mesh(hand, featherMat); handMesh.castShadow = true; wrist.add(handMesh);
+  return { pivot, wrist, s, armMesh, handMesh };
+}
+function plumageColors(kind) { const P = PLUMAGE[kind] || PLUMAGE.blue; const C = {}; for (const k in P) C[k] = typeof P[k] === 'number' ? col(P[k]) : P[k]; return C; }
+// a folded wing: a shell hugging the upper flank from the shoulder back over the tail, narrowing to the wingtip; the body
+// profile is sampled so it sits just outside the feathers of the body, with the wing bars painted across it
+function foldedWing(s, C, prof) {
+  const nu = 22, nv = 7, pos = [], nor = [], idx = [], clr = [], c = new THREE.Color();
+  for (let i = 0; i <= nu; i++) {
+    const t = i / nu, z = 0.1 - t * 0.37, over = smooth01(-0.15, -0.27, z);
+    const r = THREE.MathUtils.lerp(radiusAt(prof, z) * 1.04 + 0.005, 0.03, over), a1 = THREE.MathUtils.lerp(0.28, 0.5, over), a2 = THREE.MathUtils.lerp(1.95 - 0.25 * t, 0.75, over);
+    for (let j = 0; j <= nv; j++) {
+      const a = a1 + (a2 - a1) * j / nv; pos.push(s * r * Math.sin(a), 0.15 + r * Math.cos(a), z); nor.push(s * Math.sin(a), Math.cos(a), 0);
+      c.copy(C.wing).lerp(C.tip, smooth01(-0.1, -0.27, z) * 0.9);
+      if (C.bars && a > 0.8 && over < 0.1) { const d = a * 0.015; c.lerp(C.bars, Math.max(smooth01(0.014, 0.005, Math.abs(z + 0.07 + d)), smooth01(0.014, 0.005, Math.abs(z + 0.115 + d)))); }
+      clr.push(c.r, c.g, c.b);
+    }
   }
-  for (const s of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 5), M(0xc4524a)); leg.position.set(s * 0.035, 0.035, 0.02); g.add(leg); }
-  outer.userData.wings = wings; outer.userData.head = head;
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = i * (nv + 1) + j, b = a + nv + 1; if (s > 0) idx.push(a, a + 1, b, a + 1, b + 1, b); else idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(clr, 3)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, furMat); m.castShadow = true; return m;
+}
+function makePigeon(kind = 'blue') {
+  const C = plumageColors(kind); const white = col(0xf2f2f2), black = col(0x1a1a1e);
+  const outer = new THREE.Group(); outer.rotation.order = 'YXZ'; const g = new THREE.Group(); g.rotation.y = Math.PI; outer.add(g);
+  // body: deep chest tapering to the tail; darker along the back, paler underneath, a white rump on barred birds
+  const stations = [[-0.2, 0.01], [-0.15, 0.045], [-0.08, 0.09], [0, 0.112], [0.07, 0.115], [0.13, 0.095], [0.18, 0.055], [0.2, 0.015]]; const bodyGeo = lathe(stations, 22);
+  paint(bodyGeo, (c, x, y, z, nx, ny) => { c.copy(C.belly).lerp(C.breast, smooth01(-0.75, -0.05, ny)).lerp(C.back, smooth01(0.05, 0.55, ny)); if (C.rump && z < -0.07 && z > -0.14 && ny > 0.2) c.lerp(white, 0.9); });
+  const body = new THREE.Mesh(bodyGeo, furMat); body.position.y = 0.15; body.castShadow = true; g.add(body);
+  // neck pivot carries the iridescent collar, head, eyes, cere and beak; it nods for pecks and bobs when walking
+  const neck = new THREE.Group(); neck.position.set(0, 0.2, 0.13); g.add(neck);
+  const nk = place(new THREE.CylinderGeometry(0.038, 0.06, 0.1, 14, 4), { p: [0, 0.04, 0.0], r: [0.35, 0, 0] });
+  neck.add(C.sheen ? new THREE.Mesh(paint(nk, (c, x, y, z, nx, ny, nz) => c.set(0x7a3f96).lerp(col(0x2f9a62), smooth01(0.0, 0.08, y) * smooth01(0.5, -0.6, nz)).lerp(col(0x3a7fb0), smooth01(0.3, 0.9, Math.abs(nx)) * 0.35)), sheenMat) : new THREE.Mesh(paint(nk, C.head), furMat));
+  const skull = paint(place(new THREE.SphereGeometry(0.052, 16, 12), { p: [0, 0.11, 0.05], s: [1, 1, 1.15] }), C.head);
+  const eyes = [-1, 1].map(s => paint(place(new THREE.SphereGeometry(0.012, 8, 8), { p: [s * 0.041, 0.118, 0.07] }), col(0xe0792a)));
+  const pupils = [-1, 1].map(s => paint(place(new THREE.SphereGeometry(0.006, 6, 6), { p: [s * 0.048, 0.118, 0.079] }), black));
+  const cere = paint(place(new THREE.SphereGeometry(0.012, 8, 6), { p: [0, 0.113, 0.103], s: [1.2, 0.8, 0.8] }), white);
+  const beak = paint(place(new THREE.ConeGeometry(0.012, 0.055, 8), { p: [0, 0.1, 0.125], r: [Math.PI / 2 + 0.25, 0, 0] }), col(0x3a3230));
+  const headMesh = new THREE.Mesh(merge([skull, ...eyes, ...pupils, cere, beak]), furMat); headMesh.castShadow = true; neck.add(headMesh);
+  // wings at the shoulders
+  const wings = [-1, 1].map(s => { const w = makeWing(s, C); w.pivot.position.set(s * 0.085, 0.224, 0.09); g.add(w.pivot); return w; });
+  const prof = profile(stations); const folded = [-1, 1].map(s => { const f = foldedWing(s, C, prof); f.visible = false; g.add(f); return f; });
+  // legs: pink shanks with three toes forward and one back
+  const legs = [-1, 1].map(s => {
+    const pivot = new THREE.Group(); pivot.position.set(s * 0.035, 0.075, 0.02); g.add(pivot); const pinkLeg = col(0xc9524a);
+    const parts = [paint(place(new THREE.CylinderGeometry(0.007, 0.006, 0.07, 6), { p: [0, -0.035, 0] }), pinkLeg)];
+    for (const a of [-0.5, 0, 0.5]) parts.push(paint(place(new THREE.BoxGeometry(0.006, 0.006, 0.038), { p: [Math.sin(a) * 0.018, -0.068, 0.017 * Math.cos(a)], r: [0, -a, 0] }), pinkLeg));
+    parts.push(paint(place(new THREE.BoxGeometry(0.006, 0.006, 0.024), { p: [0, -0.068, -0.012] }), pinkLeg));
+    pivot.add(new THREE.Mesh(merge(parts), furMat)); return { pivot, s };
+  });
+  // tail: a fan of seven feathers with a dark terminal band; scale.x spreads the fan
+  const tail = new THREE.Group(); tail.position.set(0, 0.155, -0.15); g.add(tail);
+  const feathers = []; for (let i = 0; i < 7; i++) feathers.push(paint(place(new THREE.PlaneGeometry(0.032, 0.15, 1, 5).translate(0, -0.075, 0), { r: [Math.PI / 2, (i - 3) * 0.1, 0] }), (c, x, y, z) => c.copy(C.back).lerp(C.tip, 0.3).lerp(black, smooth01(-0.105, -0.125, z) * 0.85)));
+  const tailMesh = new THREE.Mesh(merge(feathers), featherMat); tailMesh.castShadow = true; tail.add(tailMesh);
+  outer.userData = { wings, folded, neck, legs, tail, fold: 1 };
   return outer;
 }
-function makeCat() {
-  const outer = new THREE.Group(); const g = new THREE.Group(); g.rotation.y = Math.PI; outer.add(g);
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.42, 6, 12), mats.catFur); body.rotation.z = Math.PI / 2; body.rotation.y = Math.PI / 2; body.position.y = 0.26; body.castShadow = true; g.add(body);
-  for (let i = 0; i < 4; i++) { const st = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.02, 6, 16), mats.catStripe); st.position.set(0, 0.26, -0.15 + i * 0.11); g.add(st); }
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), mats.catFur); head.position.set(0, 0.38, 0.34); head.castShadow = true; g.add(head);
-  for (const s of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.11, 4), mats.catFur); ear.position.set(s * 0.085, 0.51, 0.31); ear.rotation.y = Math.PI / 4; g.add(ear);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), mats.catEye); eye.position.set(s * 0.055, 0.41, 0.46); g.add(eye);
-    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.035, 0.01), mats.eye); pupil.position.set(s * 0.055, 0.41, 0.485); g.add(pupil);
+// the pigeon's pose from its state: wings fold along the body on the ground and sweep out to flap or glide, legs tuck up in
+// flight, the head nods for a peck and bobs with each step, the tail fans out when landing
+function animatePigeon(p, m, dt) {
+  const u = m.userData, flying = p.state === 'fly', gliding = flying && p.vel.y < -0.6 && !!p.dest; p.flapPhase += dt * (flying && !gliding ? 22 : 0);
+  const fold = u.fold = THREE.MathUtils.lerp(u.fold, flying ? 0 : 1, Math.min(1, dt * 9)), open = 1 - fold, tucked = fold > 0.5;
+  for (const f of u.folded) f.visible = tucked;
+  for (const w of u.wings) {
+    w.pivot.visible = !tucked; const flap = gliding ? 0.3 : Math.sin(p.flapPhase) * 0.9;
+    w.pivot.rotation.z = w.s * flap; w.wrist.rotation.z = w.s * (gliding ? 0.15 : Math.sin(p.flapPhase - 0.7) * 0.35);
   }
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.02, 4), mats.catPink); nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.36, 0.48); g.add(nose);
-  for (const [x, z] of [[-0.09, 0.15], [0.09, 0.15], [-0.09, -0.15], [0.09, -0.15]]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.22, 7), mats.catFur); leg.position.set(x, 0.11, z); g.add(leg); }
-  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.3, -0.33); g.add(tailPivot);
-  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.04, 0.42, 7), mats.catStripe); tail.position.set(0, 0.184, -0.1); tail.rotation.x = -0.5; tailPivot.add(tail);
-  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.025, 7, 6), mats.catStripe); tailTip.position.set(0, 0.37, -0.2); tailPivot.add(tailTip);
-  outer.userData.tail = tailPivot; outer.userData.head = head;
+  for (const l of u.legs) l.pivot.rotation.x = 1.4 * open;
+  const walking = p.state === 'ground' && p.hop > 0; const peck = p.state === 'ground' && p.hop === 0 ? Math.abs(Math.sin(p.peck || 0)) : 0;
+  u.neck.rotation.x = peck * 1.1 + (walking ? Math.max(0, Math.sin(p.hop * Math.PI * 2)) * 0.25 : 0) - 0.15 * open;
+  u.neck.position.z = 0.13 + (walking ? Math.sin(p.hop * Math.PI * 2) * 0.015 : 0);
+  u.tail.rotation.x = -0.1 * fold + (gliding ? 0.25 : 0.05) * open; u.tail.scale.x = 1 + (gliding ? 1.3 : 0.5) * open;
+  m.position.y += p.state === 'ground' ? Math.abs(Math.sin(p.hop * Math.PI)) * 0.04 : 0;
+  m.rotation.x = flying ? THREE.MathUtils.clamp(p.vel.y * 0.08, -0.5, 0.5) : 0;
+}
+
+function makeCat() {
+  const outer = new THREE.Group(); outer.rotation.order = 'YXZ'; const g = new THREE.Group(); g.rotation.y = Math.PI; outer.add(g);
+  const ginger = col(0xd6862f), dark = col(0x96491a), cream = col(0xf3dfbd), pink = col(0xe59a9a), black = col(0x151515), green = col(0x7fd66a), white = col(0xffffff);
+  // ginger on top shading to a cream belly, with soft darker tabby stripes over the back and a dorsal line
+  const tabby = (c, x, y, z, nx, ny) => { c.copy(cream).lerp(ginger, smooth01(-0.8, -0.1, ny)); const st = smooth01(0.45, 0.85, Math.sin(z * 48 + Math.abs(x) * 9) * 0.5 + 0.5) * smooth01(-0.25, 0.4, ny); c.lerp(dark, st * 0.7); if (Math.abs(x) < 0.02 && ny > 0.75) c.lerp(dark, 0.5); };
+  const bodyGeo = place(lathe([[-0.25, 0.02], [-0.2, 0.1], [-0.12, 0.125], [0.0, 0.122], [0.1, 0.13], [0.18, 0.125], [0.25, 0.085], [0.29, 0.03]], 24, 1.05), { p: [0, 0.28, 0] });
+  const haunches = [-1, 1].map(s => place(new THREE.SphereGeometry(0.075, 12, 10), { p: [s * 0.07, 0.25, -0.15], s: [0.75, 1.1, 1.15] }));
+  const neckGeo = place(new THREE.CylinderGeometry(0.075, 0.1, 0.14, 14), { p: [0, 0.33, 0.27], r: [Math.PI / 2 - 0.5, 0, 0] });
+  const collar = paint(place(new THREE.TorusGeometry(0.088, 0.012, 8, 20), { p: [0, 0.335, 0.26], r: [-0.5, 0, 0] }), col(0xc0262e));
+  const bell = paint(place(new THREE.SphereGeometry(0.018, 10, 8), { p: [0, 0.255, 0.315] }), col(0xe3b341));
+  const bodyMesh = new THREE.Mesh(merge([paint(bodyGeo, tabby), ...haunches.map(h => paint(h, tabby)), paint(neckGeo, tabby), collar, bell]), furMat); bodyMesh.castShadow = true; g.add(bodyMesh);
+  // head: skull, cream muzzle and chin, pink nose, green eyes with slit pupils; ears on their own pivots so they can flatten
+  const head = new THREE.Group(); head.position.set(0, 0.41, 0.36); g.add(head);
+  const headPaint = (c, x, y, z, nx, ny) => { c.copy(ginger); c.lerp(cream, smooth01(0.0, 0.07, z - y - 0.03)); if (ny > 0.3 && z < 0.05) c.lerp(dark, smooth01(0.3, 0.7, Math.sin(x * 95) * 0.5 + 0.5) * 0.55); };
+  const skull = paint(place(new THREE.SphereGeometry(0.105, 18, 14), { s: [1.05, 0.9, 1] }), headPaint);
+  const muzzle = paint(place(new THREE.SphereGeometry(0.052, 12, 10), { p: [0, -0.035, 0.085], s: [1.35, 0.75, 1] }), cream);
+  const chin = paint(place(new THREE.SphereGeometry(0.03, 10, 8), { p: [0, -0.062, 0.075] }), cream);
+  const nose = paint(place(new THREE.ConeGeometry(0.014, 0.014, 3), { p: [0, -0.019, 0.142], r: [Math.PI, 0, 0] }), pink);
+  const eyeParts = [];
+  for (const s of [-1, 1]) {
+    eyeParts.push(paint(place(new THREE.SphereGeometry(0.027, 12, 10), { p: [s * 0.046, 0.015, 0.075] }), green));
+    eyeParts.push(paint(place(new THREE.SphereGeometry(0.012, 8, 8), { p: [s * 0.052, 0.015, 0.097], s: [0.35, 1, 0.6] }), black));
+    eyeParts.push(paint(place(new THREE.SphereGeometry(0.005, 6, 6), { p: [s * 0.058, 0.024, 0.1] }), white));
+  }
+  const headMesh = new THREE.Mesh(merge([skull, muzzle, chin, nose, ...eyeParts]), furMat); headMesh.castShadow = true; head.add(headMesh);
+  const ears = [-1, 1].map(s => {
+    const pivot = new THREE.Group(); pivot.position.set(s * 0.062, 0.08, -0.005); pivot.rotation.z = -s * 0.3; head.add(pivot);
+    const outerEar = paint(place(new THREE.ConeGeometry(0.042, 0.095, 3), { p: [0, 0.045, 0], r: [0, Math.PI, 0] }), (c, x, y) => c.copy(ginger).lerp(dark, smooth01(0.04, 0.09, y) * 0.5));
+    const innerEar = paint(place(new THREE.ConeGeometry(0.026, 0.06, 3), { p: [0, 0.03, 0.013], r: [0, Math.PI, 0] }), pink);
+    pivot.add(new THREE.Mesh(merge([outerEar, innerEar]), furMat)); return { pivot, s };
+  });
+  const wp = []; for (const s of [-1, 1]) { for (let k = 0; k < 3; k++) wp.push(s * 0.035, -0.03, 0.12, s * 0.19, -0.055 + k * 0.025, 0.07 + k * 0.004); wp.push(s * 0.03, 0.055, 0.07, s * 0.1, 0.13, 0.04); }
+  const whiskers = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(wp, 3)), whiskerMat); head.add(whiskers);
+  // legs: hip and knee pivots, cream paws
+  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([s, f]) => {
+    const hip = new THREE.Group(); hip.position.set(s * (f > 0 ? 0.085 : 0.08), 0.22, f > 0 ? 0.17 : -0.15); g.add(hip);
+    hip.add(new THREE.Mesh(paint(place(new THREE.CylinderGeometry(0.038, 0.03, 0.11, 10), { p: [0, -0.055, 0] }), (c, x, y, z, nx, ny) => tabby(c, x, y, f > 0 ? 0.17 : -0.15, nx, ny)), furMat));
+    const knee = new THREE.Group(); knee.position.set(0, -0.11, 0); hip.add(knee);
+    const lower = paint(place(new THREE.CylinderGeometry(0.028, 0.024, 0.085, 10), { p: [0, -0.042, 0] }), (c, x, y) => c.copy(ginger).lerp(cream, smooth01(-0.045, -0.085, y)));
+    const paw = paint(place(new THREE.SphereGeometry(0.034, 10, 8), { p: [0, -0.085, 0.012], s: [1.1, 0.65, 1.3] }), cream);
+    const lowerMesh = new THREE.Mesh(merge([lower, paw]), furMat); lowerMesh.castShadow = true; knee.add(lowerMesh);
+    return { hip, knee, s, f };
+  });
+  // tail: a chain of five segments so it can curl and swish
+  const tail = new THREE.Group(); tail.position.set(0, 0.31, -0.26); g.add(tail); const tailSegs = []; let parent = tail;
+  for (let i = 0; i < 5; i++) {
+    const seg = new THREE.Group(); parent.add(seg); if (i) seg.position.z = -0.075; parent = seg;
+    const r0 = 0.03 - i * 0.004, r1 = 0.03 - (i + 1) * 0.004;
+    seg.add(new THREE.Mesh(paint(place(new THREE.CylinderGeometry(r1, r0, 0.08, 10), { p: [0, 0, -0.0375], r: [-Math.PI / 2, 0, 0] }), i === 4 ? dark : (c, x, y, z, nx, ny) => c.copy(ginger).lerp(cream, smooth01(-0.3, -0.9, ny) * 0.5).lerp(dark, i % 2 ? 0.45 : 0)), furMat));
+    tailSegs.push(seg);
+  }
+  outer.userData = { head, ears, legs, tail, tailSegs, gait: 0, crouch: 0, pounce: 0 };
   return outer;
+}
+// a paw for the VR cat's hands: ginger on top, cream underneath with pink pads, claws forward (-z in controller space)
+function makePaw() {
+  const ginger = col(0xd6862f), cream = col(0xf3dfbd), pink = col(0xe59a9a), claw = col(0xe9e2d2);
+  const parts = [paint(place(new THREE.SphereGeometry(0.05, 12, 10), { s: [1, 0.6, 1.25] }), (c, x, y, z, nx, ny) => c.copy(ginger).lerp(cream, smooth01(0.2, -0.3, ny)))];
+  for (let k = 0; k < 4; k++) { const x = (k - 1.5) * 0.026;
+    parts.push(paint(place(new THREE.SphereGeometry(0.016, 8, 8), { p: [x, 0.006, -0.052] }), (c, X, y, z, nx, ny) => c.copy(ginger).lerp(cream, smooth01(0.2, -0.3, ny))));
+    parts.push(paint(place(new THREE.SphereGeometry(0.009, 6, 6), { p: [x, -0.012, -0.05], s: [1, 0.5, 1] }), pink));
+    parts.push(paint(place(new THREE.ConeGeometry(0.004, 0.016, 6), { p: [x, 0.0, -0.072], r: [-Math.PI / 2, 0, 0] }), claw)); }
+  parts.push(paint(place(new THREE.SphereGeometry(0.02, 8, 6), { p: [0, -0.028, -0.012], s: [1.3, 0.4, 1] }), pink));
+  return new THREE.Mesh(merge(parts), furMat);
+}
+// the cat's pose from its state: a diagonal walking gait scaled by speed, a low creeping crouch when stalking, legs stretched
+// fore and aft in a leap, limbs spread on a wall, ears back and tail lashing when it is excited
+function animateCat(c, m, dt) {
+  const u = m.userData, t = G.time, k = Math.min(1, dt * 10); const climbing = c.state === 'climb' || c.state === 'traverse', pouncing = c.state === 'pounce', stunned = c.stunT > 0;
+  const speed = climbing ? 1.6 : (c.speedNow || 0); const stalking = !pouncing && !climbing && speed > 0.05 && speed <= CFG.catStalk + 0.01;
+  m.rotation.x = climbing ? 1.25 : pouncing ? THREE.MathUtils.clamp(c.vel.y * 0.1, -0.5, 0.5) : 0;
+  u.gait += dt * (speed > 0.05 ? 4 + speed * 2.2 : 0);
+  u.crouch = THREE.MathUtils.lerp(u.crouch, stalking || (c.charge > 0 && c.held) ? 1 : 0, k); u.pounce = THREE.MathUtils.lerp(u.pounce, pouncing ? 1 : 0, Math.min(1, dt * 14));
+  const amp = Math.min(0.65, speed * 0.3), crouchA = 0.8 * u.crouch;
+  for (let i = 0; i < 4; i++) {
+    const l = u.legs[i], ph = u.gait + (i === 0 || i === 3 ? 0 : Math.PI), sw = Math.sin(ph);
+    let hip = sw * amp + crouchA, knee = Math.max(0, Math.cos(ph)) * amp * 1.1 - 2 * crouchA;
+    if (climbing) { hip = (l.f > 0 ? -0.9 : 0.6) + sw * 0.35; knee = l.f > 0 ? 0.6 : -0.3; }
+    const leapHip = l.f > 0 ? -1.15 : 1.0, leapKnee = l.f > 0 ? 0.35 : 0.1;
+    l.hip.rotation.x = THREE.MathUtils.lerp(hip, leapHip, u.pounce); l.knee.rotation.x = THREE.MathUtils.lerp(knee, leapKnee, u.pounce);
+  }
+  u.climb = THREE.MathUtils.lerp(u.climb || 0, climbing ? 1 : 0, k); m.children[0].position.y = -0.055 * u.crouch - 0.32 * u.climb;   // pitched up on a wall, the body is pulled in against it
+  const lift = stunned ? -0.4 : stalking ? -0.25 : pouncing ? 0.2 : 0.55; u.tail.rotation.x = THREE.MathUtils.lerp(u.tail.rotation.x, lift, k);
+  const wag = pouncing ? 0.4 : stalking ? 0.1 : 0.18, rate = pouncing ? 14 : stalking ? 1.5 : 2.5;
+  u.tailSegs.forEach((s, i) => { s.rotation.x = i ? lift * 0.35 : 0; s.rotation.y = Math.sin(t * rate - i * 0.7) * wag; });
+  for (const e of u.ears) { e.pivot.rotation.x = THREE.MathUtils.lerp(e.pivot.rotation.x, pouncing || stunned ? -1.1 : stalking ? -0.35 : 0, k); }
+  u.head.rotation.x = stalking ? 0.2 : pouncing ? -0.2 : 0; u.head.rotation.z = stunned ? Math.sin(t * 9) * 0.3 : 0;
+  u.head.position.y = 0.41 - 0.03 * u.crouch + (speed > 0.05 ? Math.sin(u.gait * 2) * 0.006 : 0);
 }
 function makeCrumb() {
   const g = new THREE.Group();
@@ -383,7 +560,7 @@ function randomGroundSpot(minFromPlayer = 0) {
 
 // Pigeons
 function spawnPigeon(isPlayer) {
-  const mesh = makePigeon(isPlayer ? null : [null, null, 0x7c7d8a, 0x9d9890, 0x6d6f7a, 0xb0a8a0][Math.floor(Math.random() * 6)]);
+  const mesh = makePigeon(isPlayer ? 'blue' : PLUMAGE_POOL[Math.floor(Math.random() * PLUMAGE_POOL.length)]);
   const p = { mesh, pos: randomGroundSpot(isPlayer ? 0 : 6), vel: new THREE.Vector3(), yaw: rand(0, 6.28), state: 'ground', alive: true, isPlayer,
     target: null, fear: 0, hop: 0, flapPhase: Math.random() * 6, timer: rand(0, 2), food: 0, name: isPlayer ? 'You' : PIGEON_NAMES[G.pigeons.length % PIGEON_NAMES.length] };
   mesh.position.copy(p.pos); world.add(mesh); mesh.visible = !isPlayer; G.pigeons.push(p); return p;
@@ -422,8 +599,8 @@ const hands = ctrl.map(() => { const g = new THREE.Group(); return g; });
 function buildHandVisuals() {
   for (let i = 0; i < 2; i++) {
     ctrl[i].remove(hands[i]); const g = new THREE.Group();
-    if (G.role === 'pigeon') { const w = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.01, 0.1), mats.pigeonDark); w.position.x = (i ? 1 : -1) * 0.08; g.add(w); }
-    else { const paw = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), mats.catFur); g.add(paw); for (let k = 0; k < 3; k++) { const t = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), mats.catPink); t.position.set((k - 1) * 0.03, -0.015, 0.045); g.add(t); } }
+    if (G.role === 'pigeon') { const w = makeWing(i ? 1 : -1, plumageColors('blue')); w.pivot.position.x = (i ? 1 : -1) * 0.03; w.pivot.rotation.x = -0.3; g.add(w.pivot); }
+    else g.add(makePaw());
     hands[i] = g; ctrl[i].add(g);
   }
 }
@@ -584,9 +761,9 @@ function updateHumans(dt) {
     // feet on the ground (steps, the fountain rim), unless sitting
     if (h.state === 'sit') h.pos.y = 0; else { const r = resolveBody(h.pos, prevY, 0.4, 0.3); h.pos.y = r.support; }
     // pose
-    const m = h.mesh; m.position.copy(h.pos); m.rotation.y = h.yaw; m.rotation.x = 0;
+    const m = h.mesh; m.rotation.order = 'YXZ'; m.position.copy(h.pos); m.rotation.y = h.yaw; m.rotation.x = 0;
     if (h.state === 'sit') { m.position.y = 0.56 - 0.82 + 0.02; for (const l of u.legs) { l.hip.rotation.x = -Math.PI / 2; l.knee.rotation.x = Math.PI / 2; } for (const a of u.arms) a.rotation.x = -0.4; }
-    else if (moving) { const sp = h.speed; h.phase += dt * (sp > 2 ? 11 : 7); const amp = sp > 2 ? 0.9 : 0.5; u.legs[0].hip.rotation.x = Math.sin(h.phase) * amp; u.legs[1].hip.rotation.x = -Math.sin(h.phase) * amp; u.legs[0].knee.rotation.x = Math.max(0, -Math.sin(h.phase)) * amp; u.legs[1].knee.rotation.x = Math.max(0, Math.sin(h.phase)) * amp; u.arms[0].rotation.x = -Math.sin(h.phase) * amp * 0.7; u.arms[1].rotation.x = Math.sin(h.phase) * amp * 0.7; m.rotation.x = sp > 2 ? 0.15 : 0; }
+    else if (moving) { const sp = h.speed; h.phase += dt * (sp > 2 ? 11 : 7); const amp = sp > 2 ? 0.9 : 0.5; u.legs[0].hip.rotation.x = Math.sin(h.phase) * amp; u.legs[1].hip.rotation.x = -Math.sin(h.phase) * amp; u.legs[0].knee.rotation.x = Math.max(0, -Math.sin(h.phase)) * amp; u.legs[1].knee.rotation.x = Math.max(0, Math.sin(h.phase)) * amp; u.arms[0].rotation.x = -Math.sin(h.phase) * amp * 0.7; u.arms[1].rotation.x = Math.sin(h.phase) * amp * 0.7; m.rotation.x = sp > 2 ? -0.15 : 0; }
     else { for (const l of u.legs) { l.hip.rotation.x = 0; l.knee.rotation.x = 0; } const g = h.state === 'chat' ? Math.sin(G.time * 2.2 + h.phase) * 0.25 : 0; u.arms[0].rotation.x = -0.1 + g; u.arms[1].rotation.x = -0.1 - g * 0.6; u.head.rotation.y = h.state === 'chat' ? Math.sin(G.time * 1.3 + h.phase) * 0.3 : 0; }
   }
 }
@@ -1060,11 +1237,7 @@ function updateAIPigeon(p, dt) {
   if (!p.prevPos) p.prevPos = p.pos.clone(); p.wvel = p.wvel || new THREE.Vector3(); if (dt > 0) p.wvel.copy(p.pos).sub(p.prevPos).divideScalar(dt); p.prevPos.copy(p.pos);
   // visuals
   const m = p.mesh; m.position.copy(p.pos); m.rotation.y = p.yaw;
-  const flapping = p.state === 'fly'; const gliding = flapping && p.vel.y < -0.6 && p.dest; p.flapPhase += dt * (flapping && !gliding ? 22 : 0);
-  for (const w of m.userData.wings) w.pivot.rotation.z = gliding ? w.s * 0.4 : flapping ? w.s * Math.sin(p.flapPhase) * 0.9 : w.s * 0.05;
-  m.position.y += p.state === 'ground' ? Math.abs(Math.sin(p.hop * Math.PI)) * 0.04 : 0;
-  m.userData.head.position.y = 0.26 - (p.state === 'ground' && p.hop === 0 ? Math.abs(Math.sin(p.peck || 0)) * 0.12 : 0);
-  m.rotation.x = flapping ? THREE.MathUtils.clamp(p.vel.y * 0.08, -0.5, 0.5) : 0;
+  animatePigeon(p, m, dt);
 }
 
 // Ballistic leap to a point d away and h up (h may be negative) using the least speed that gets there, up to CFG.leapMax.
@@ -1140,8 +1313,7 @@ function updateAICat(dt) {
   }
   catPhysics(c, dt, prevY);
   if (c.state === 'climb' || c.state === 'traverse') { if (c.grounded && c.support > c.climbStartY + 0.3) { c.state = 'stalk'; c.climbT = 0; } else if (c.grounded) c.pos.y = c.climbStartY + 0.12; }   // reached a ledge or the top
-  const m = c.mesh; m.position.copy(c.pos); m.rotation.y = c.yaw; m.rotation.x = c.state === 'climb' ? -1.2 : 0;
-  m.userData.tail.rotation.z = Math.sin(G.time * (c.state === 'pounce' ? 20 : 3)) * 0.35; m.scale.y = c.state === 'pounce' ? 1 : (c.speedNow === CFG.catStalk ? 0.7 : 1);
+  const m = c.mesh; m.position.copy(c.pos); m.rotation.y = c.yaw; animateCat(c, m, dt);
   // the player (as pigeon) hears a warning purr when the cat is close and closing
   if (G.role === 'pigeon' && G.alive) { const d = c.pos.distanceTo(rig.position); if (d < 4 && !c.warned && !humanBlocks(rig.position, c.pos)) { c.warned = true; SFX.meow(); say('Something is stalking you…', 1.6); } if (d > 6) c.warned = false; }
 }
@@ -1214,7 +1386,7 @@ btnVR.onclick = async () => {
 checkVR();
 const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
-window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws };
+window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL };
 </script>
 </body>
 </html>
