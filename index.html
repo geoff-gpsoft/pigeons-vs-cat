@@ -75,6 +75,7 @@ import * as THREE from 'three';
 // ───────────────────────────── Config ─────────────────────────────
 const CFG = {
   pigeonCount: 9,          // AI pigeons (plus you if you're a pigeon)
+  humanCount: 16,          // people in the square: cover for the cat, a nuisance for the pigeons
   roundSeconds: 180,
   foodCount: 26,
   pigeonScale: 0.18,       // rig scale when playing pigeon (how small the world feels)
@@ -89,6 +90,7 @@ const CFG = {
   flapLift: 2.6, flapThrust: 2.8, flapMinStrength: 0.55, flapMaxStrength: 1.5, bankRate: 2.2,
   flyGravity: 6.0, vertDrag: 1.1, flyDrag: 0.25, glideDrag: 0.06, glideLift: 5.2, maxSpeed: 12, maxClimb: 4.5, yawRate: 2.1, pitchRate: 3.0, hoverSpeed: 1.0,
   walk: 1.6,
+  peckTime: 0.75, peckDip: 0.24, peckReach: 0.55,   // a peck is a deliberate head-down moment: you eat, and you see nothing but pavement
   poopPerCrumb: 34, poopGravity: 9.0, poopDrag: 0.12, poopStun: 2.5, poopHitBonus: 5,
   catWalk: 3.0, catCreep: 1.9, catStalk: 1.2, pounceRange: 2.2, catPounce: 6.0, pounceHop: 2.4, pounceTime: 1.0, pounceCooldown: 1.4,
   // player cat parkour: momentum, charged leaps aimed by gaze, wall-runs, mantles, wall kicks and pole climbing on a grip budget
@@ -362,7 +364,7 @@ const SFX = {
 // ───────────────────────────── Game state ─────────────────────────────
 const G = {
   role: 'pigeon', running: false, inVR: false, time: 0, left: CFG.roundSeconds,
-  pigeons: [], cat: null, food: [], feathers: [], score: 0, alive: true, winner: null,
+  pigeons: [], cat: null, food: [], feathers: [], humans: [], score: 0, alive: true, winner: null,
 };
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -441,6 +443,9 @@ let snapCool = 0;
 const hud = document.getElementById('hud'), msg = document.getElementById('msg');
 const hudCanvas = document.createElement('canvas'); hudCanvas.width = 512; hudCanvas.height = 128;
 const hudTex = new THREE.CanvasTexture(hudCanvas); const hudPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false }));
+// the peck veil: the edges of your sight close in while your head is down in the crumbs
+const peckVeil = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); const g = x.createRadialGradient(128, 128, 30, 128, 128, 128); g.addColorStop(0, 'rgba(20,14,8,0)'); g.addColorStop(0.55, 'rgba(20,14,8,0.75)'); g.addColorStop(1, 'rgba(20,14,8,1)'); x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false, depthWrite: false, opacity: 0 })); m.position.set(0, 0, -0.6); m.renderOrder = 998; m.visible = false; camera.add(m); return m; })();
 hudPanel.position.set(0, -0.19, -0.5); hudPanel.renderOrder = 999; camera.add(hudPanel); hudPanel.visible = false;
 // Bombsight: a straight-down camera from the pigeon's belly, shown in a small window at the bottom right while a bomb is ready
 const sightRT = new THREE.WebGLRenderTarget(256, 256); const sightCam = new THREE.PerspectiveCamera(80, 1, 0.05, 200); sightCam.rotation.order = 'YXZ';
@@ -469,7 +474,7 @@ function drawHUD() {
   const perched = G.role === 'pigeon' && G.me?.grounded && G.me.support > 0.3 ? `   Perched ${G.me.support.toFixed(1)} m` : (G.role === 'cat' && G.cat && G.cat.grip < CFG.grip - 0.1 ? `   Grip ${'▮'.repeat(Math.ceil(G.cat.grip / CFG.grip * 6))}${'▯'.repeat(6 - Math.ceil(G.cat.grip / CFG.grip * 6))}` : '');
   const line2 = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${perched}${G.vrMsg && msgTimer > 0 ? '   ' + G.vrMsg : ''}`;
   const poop = G.role === 'pigeon' ? Math.min(100, G.me?.poop || 0) : 0; const ready = poop >= 100;
-  hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ').slice(0, 2).join(' · ')}` + (G.role === 'pigeon' ? `<br><span style="display:inline-block;width:120px;height:10px;border:1px solid #fff8;border-radius:5px;vertical-align:middle;overflow:hidden"><span style="display:block;height:100%;width:${poop}%;background:${ready ? '#ffd166' : '#d9c7a0'}"></span></span> ${ready ? 'Bombs away: click / E' : 'poop'}` : '');
+  hud.innerHTML = `<b>${line1}</b><br>${line2.split('   ').slice(0, 2).join(' · ')}` + (G.role === 'pigeon' ? `<br><span style="display:inline-block;width:120px;height:10px;border:1px solid #fff8;border-radius:5px;vertical-align:middle;overflow:hidden"><span style="display:block;height:100%;width:${poop}%;background:${ready ? '#ffd166' : '#d9c7a0'}"></span></span> ${ready ? 'Bombs away: click / E' : 'poop · F pecks'}` : '');
   const c = hudCanvas.getContext('2d'); c.clearRect(0, 0, 512, 128);
   c.fillStyle = 'rgba(0,0,0,0.45)'; c.beginPath(); c.roundRect(0, 0, 512, 128, 24); c.fill();
   c.fillStyle = '#fff'; c.font = 'bold 40px system-ui'; c.fillText(line1, 20, 52); c.font = '34px system-ui'; c.fillStyle = msgTimer > 0 ? '#ffd166' : '#cfd6e6'; c.fillText(line2, 20, 104);
@@ -480,12 +485,13 @@ function drawHUD() {
 // ───────────────────────────── Round control ─────────────────────────────
 const overlay = document.getElementById('overlay'), endEl = document.getElementById('end');
 function startRound(vr) {
-  clearGroup(G.pigeons); clearGroup(G.food); clearGroup(G.feathers); if (G.cat) world.remove(G.cat.mesh);
-  G.pigeons = []; G.food = []; G.feathers = []; G.score = 0; G.alive = true; G.winner = null; G.left = CFG.roundSeconds; G.time = 0; G.vrMsg = '';
+  clearGroup(G.pigeons); clearGroup(G.food); clearGroup(G.feathers); clearGroup(G.humans); for (const st of BENCH_SEATS) st.taken = null; chatGroups.clear(); if (G.cat) world.remove(G.cat.mesh);
+  G.pigeons = []; G.food = []; G.feathers = []; G.humans = []; G.score = 0; G.alive = true; G.winner = null; G.left = CFG.roundSeconds; G.time = 0; G.vrMsg = '';
   G.inVR = vr; G.running = true; for (const p of poops) world.remove(p.mesh); poops.length = 0; for (const m of splats) world.remove(m); splats.length = 0; arcDots.visible = arcRing.visible = sightPanel.visible = false; sightHold = 0;
   for (let i = 0; i < CFG.foodCount; i++) spawnFood();
   if (G.role === 'pigeon') { const me = spawnPigeon(true); for (let i = 0; i < CFG.pigeonCount; i++) spawnPigeon(false); spawnCat(false); G.me = me; rig.position.copy(me.pos); }
   else { for (let i = 0; i < CFG.pigeonCount + 1; i++) spawnPigeon(false); spawnCat(true); G.me = G.cat; rig.position.copy(G.cat.pos); }
+  for (let i = 0; i < CFG.humanCount; i++) spawnHuman(i);
   const sc = G.role === 'pigeon' ? CFG.pigeonScale : CFG.catScale; rig.scale.setScalar(sc);
   mouse.yaw = 0; mouse.pitch = 0; G.yaw = mouse.yaw;
   if (!vr) { camera.position.set(0, (G.role === 'pigeon' ? 0.3 : 0.4) / sc, 0); camera.rotation.set(0, 0, 0); document.getElementById('crosshair').style.display = 'block'; }
@@ -501,6 +507,90 @@ function endRound(title, sub) {
   if (document.pointerLockElement) document.exitPointerLock();
   say(title + ' ' + sub, 12);
   if (renderer.xr.getSession()) setTimeout(() => renderer.xr.getSession()?.end(), 6000);
+}
+
+// ───────────────────────────── People ─────────────────────────────
+// Tourists and Londoners: they stroll, jog, sit on the benches and stand about chatting. They ignore the cat, but a person's
+// body blocks a pigeon's view of it, so a stalking cat can use the crowd as cover. Pigeons underfoot flutter out of the way.
+const COATS = [0x2f4f8f, 0x8f2f2f, 0x3a6b3a, 0xd8c07a, 0x444a55, 0xb86a3a, 0x7a3a8f, 0xe0e0e0, 0x222222, 0x3aa0b8];
+const TROUSERS = [0x2a2d3a, 0x4a3a2a, 0x334455, 0x202020, 0x6a6a72];
+function makeHuman() {
+  const g = new THREE.Group(); const coat = M(COATS[Math.floor(Math.random() * COATS.length)]), legs = M(TROUSERS[Math.floor(Math.random() * TROUSERS.length)]);
+  const skin = M([0xf1c9a5, 0xc68642, 0x8d5524, 0xffdbac, 0x5c3a1e][Math.floor(Math.random() * 5)]);
+  const u = g.userData; u.legs = []; u.arms = [];
+  for (const sgn of [-1, 1]) {
+    const hip = new THREE.Group(); hip.position.set(sgn * 0.1, 0.82, 0); g.add(hip);
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.42, 0.16), legs); thigh.position.y = -0.21; thigh.castShadow = true; hip.add(thigh);
+    const knee = new THREE.Group(); knee.position.y = -0.42; hip.add(knee);
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.4, 0.14), legs); shin.position.y = -0.2; knee.add(shin);
+    u.legs.push({ hip, knee });
+    const sh = new THREE.Group(); sh.position.set(sgn * 0.27, 1.36, 0); g.add(sh);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.58, 0.1), coat); arm.position.y = -0.29; sh.add(arm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), skin); hand.position.y = -0.6; sh.add(hand);
+    u.arms.push(sh);
+  }
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.6, 0.24), coat); torso.position.y = 1.12; torso.castShadow = true; g.add(torso);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), skin); head.position.y = 1.56; head.castShadow = true; g.add(head); u.head = head;
+  if (Math.random() < 0.5) { const hair = new THREE.Mesh(new THREE.SphereGeometry(0.125, 10, 8, 0, 6.3, 0, 1.4), M([0x2a1a0a, 0x5a3a1a, 0xd9b36a, 0x999999][Math.floor(Math.random() * 4)])); hair.position.y = 1.58; g.add(hair); }
+  else { const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10), M([0x993333, 0x224466, 0xeeeeee][Math.floor(Math.random() * 3)])); hat.position.y = 1.66; g.add(hat); }
+  return g;
+}
+const BENCH_SEATS = []; // {x, z, yaw, taken}
+for (const [bx, bz, r] of [[-18, 26, 0], [18, 26, 0], [-40, -4, Math.PI / 2], [40, -4, Math.PI / 2]])
+  for (const ox of [-0.55, 0.55]) BENCH_SEATS.push({ x: bx + ox * Math.cos(r) + 0.08 * Math.sin(r), z: bz - ox * Math.sin(r) + 0.08 * Math.cos(r), yaw: r + Math.PI, taken: null });
+const CHAT_SPOTS = [[-10, 4], [12, -2], [-34, 14], [36, 16], [0, -22], [-22, -20], [24, -22], [8, 34], [-50, 20], [52, 24]];
+const chatGroups = new Map();   // spot index -> [humans]
+const JOG_LOOP = [[-55, 34], [-55, -24], [-5, -26], [55, -24], [55, 34], [5, 36]];
+function nearestHuman(p, within) { let best = null, bd = within; for (const h of G.humans) { const d = Math.hypot(h.pos.x - p.x, h.pos.z - p.z); if (d < bd) { bd = d; best = h; } } return best; }
+function pushOutOfHumans(p, r) { for (const h of G.humans) { const dx = p.x - h.pos.x, dz = p.z - h.pos.z, d = Math.hypot(dx, dz), m = 0.3 + r; if (d < m && d > 1e-4 && p.y < h.pos.y + 1.7 && p.y > h.pos.y - 0.5) { p.x = h.pos.x + dx / d * m; p.z = h.pos.z + dz / d * m; } } }
+function humanBlocks(a, b) { // is there a person standing on the line of sight from a to b?
+  const dx = b.x - a.x, dz = b.z - a.z, dy = b.y - a.y; const L2 = dx * dx + dz * dz; if (L2 < 1e-4) return false;
+  for (const h of G.humans) { const t = ((h.pos.x - a.x) * dx + (h.pos.z - a.z) * dz) / L2; if (t <= 0.05 || t >= 0.95) continue; const px = a.x + dx * t, pz = a.z + dz * t; if (Math.hypot(px - h.pos.x, pz - h.pos.z) > (h.state === 'sit' ? 0.3 : 0.36)) continue; const y = a.y + dy * t; const top = h.pos.y + (h.state === 'sit' ? 1.3 : 1.72); if (y < top && y > h.pos.y - 0.3) return true; }
+  return false;
+}
+function spawnHuman(i) {
+  const mesh = makeHuman(); const jogger = i % 6 === 5; const pos = randomGroundSpot(6); pos.y = 0;
+  const h = { mesh, pos, vel: new THREE.Vector3(), yaw: Math.random() * 6.28, state: 'walk', dest: null, timer: 0, phase: Math.random() * 6, speed: 0, jogger, jogI: Math.floor(Math.random() * JOG_LOOP.length), seat: null, chat: -1, walkSpeed: 1.1 + Math.random() * 0.5, stepT: 0 };
+  mesh.position.copy(pos); world.add(mesh); G.humans.push(h); pickActivity(h); return h;
+}
+function pickActivity(h) {
+  if (h.jogger) { h.state = 'jog'; const w = JOG_LOOP[h.jogI]; h.dest = new THREE.Vector3(w[0] + rand(-3, 3), 0, w[1] + rand(-3, 3)); h.jogI = (h.jogI + 1) % JOG_LOOP.length; return; }
+  const r = Math.random();
+  if (r < 0.3) { const free = BENCH_SEATS.filter(s => !s.taken).sort((a, b) => Math.hypot(a.x - h.pos.x, a.z - h.pos.z) - Math.hypot(b.x - h.pos.x, b.z - h.pos.z)); if (free.length) { const seat = free[Math.random() < 0.7 ? 0 : Math.floor(Math.random() * free.length)]; seat.taken = h; h.seat = seat; h.dest = new THREE.Vector3(seat.x - Math.sin(seat.yaw) * 0.75, 0, seat.z - Math.cos(seat.yaw) * 0.75); h.state = 'walk'; h.next = 'sit'; return; } }   // walk to the front of the seat, then sit back
+  if (r < 0.62) { // join a chat: a spot with room, preferring one that already has people
+    let open = CHAT_SPOTS.map((sp, i) => i).filter(i => (chatGroups.get(i) || []).length < 3); const near = open.filter(i => Math.hypot(CHAT_SPOTS[i][0] - h.pos.x, CHAT_SPOTS[i][1] - h.pos.z) < 28); if (near.length) open = near; if (open.length) { const busy = open.filter(i => (chatGroups.get(i) || []).length > 0); const i = (busy.length && Math.random() < 0.7) ? busy[Math.floor(Math.random() * busy.length)] : open[Math.floor(Math.random() * open.length)]; const grp = chatGroups.get(i) || []; grp.push(h); chatGroups.set(i, grp); h.chat = i; const a = Math.random() * 6.28; h.dest = new THREE.Vector3(CHAT_SPOTS[i][0] + Math.cos(a) * 0.75, 0, CHAT_SPOTS[i][1] + Math.sin(a) * 0.75); h.state = 'walk'; h.next = 'chat'; return; }
+  }
+  if (r < 0.76) { h.state = 'look'; h.timer = 4 + Math.random() * 6; h.lookAt = Math.random() < 0.5 ? { x: 0, z: 16 } : { x: 0, z: -66 }; return; }
+  let best = randomGroundSpot(); for (let i = 0; i < 5; i++) { const q = randomGroundSpot(); const dq = q.distanceTo(h.pos), db = best.distanceTo(h.pos); if (dq > 5 && (db < 5 || dq < db)) best = q; }   // a stroll, not a hike
+  h.dest = best; h.state = 'walk'; h.next = null;
+}
+function leaveActivity(h) {
+  if (h.seat) { h.seat.taken = null; h.seat = null; }
+  if (h.chat >= 0) { const grp = chatGroups.get(h.chat) || []; const k = grp.indexOf(h); if (k >= 0) grp.splice(k, 1); h.chat = -1; }
+}
+function updateHumans(dt) {
+  for (const h of G.humans) {
+    const u = h.mesh.userData; const prevY = h.pos.y; h.timer -= dt; let moving = false;
+    if (h.state === 'walk' || h.state === 'jog') {
+      const to = tmpV.copy(h.dest).sub(h.pos); to.y = 0; const d = to.length();
+      if (d < 0.35) { if (h.next === 'sit') { h.state = 'sit'; h.timer = 20 + Math.random() * 30; h.yaw = h.seat.yaw; h.pos.set(h.seat.x + Math.sin(h.seat.yaw) * 0.12, 0, h.seat.z + Math.cos(h.seat.yaw) * 0.12); } else if (h.next === 'chat') { h.state = 'chat'; h.timer = 20 + Math.random() * 35; } else { leaveActivity(h); pickActivity(h); } h.next = null; }
+      else { to.normalize(); const sp = h.state === 'jog' ? 3.1 : h.walkSpeed; h.speed = sp; h.pos.addScaledVector(to, sp * dt); h.yaw += wrapAngle(Math.atan2(-to.x, -to.z) - h.yaw) * Math.min(1, dt * 6); moving = true;
+        // keep off the big things and out of each other's way
+        pushOutOfColliders(h.pos, 0.6, 40); for (const o of G.humans) { if (o === h) continue; const dx = h.pos.x - o.pos.x, dz = h.pos.z - o.pos.z, dd = Math.hypot(dx, dz); if (dd < 0.7 && dd > 1e-4) { h.pos.x += dx / dd * (0.7 - dd) * 0.5; h.pos.z += dz / dd * (0.7 - dd) * 0.5; } }
+        h.stepT += dt; if (h.stepT > 40) { leaveActivity(h); pickActivity(h); h.stepT = 0; }   // stuck somewhere: do something else
+      }
+    } else if (h.state === 'sit') { h.speed = 0; if (h.timer <= 0) { leaveActivity(h); h.pos.x -= Math.sin(h.yaw) * 0.8; h.pos.z -= Math.cos(h.yaw) * 0.8; pickActivity(h); } }
+    else if (h.state === 'chat') { h.speed = 0; const sp = CHAT_SPOTS[h.chat]; if (sp) { const want = Math.atan2(-(sp[0] - h.pos.x), -(sp[1] - h.pos.z)); h.yaw += wrapAngle(want - h.yaw) * Math.min(1, dt * 3); } if (h.timer <= 0 || ((chatGroups.get(h.chat) || []).length < 2 && Math.random() < dt * 0.15)) { leaveActivity(h); pickActivity(h); } }
+    else if (h.state === 'look') { h.speed = 0; const want = Math.atan2(-(h.lookAt.x - h.pos.x), -(h.lookAt.z - h.pos.z)); h.yaw += wrapAngle(want - h.yaw) * Math.min(1, dt * 2); if (h.timer <= 0) pickActivity(h); }
+    if (!moving) { h.stepT = 0; h.speed = 0; }
+    // feet on the ground (steps, the fountain rim), unless sitting
+    if (h.state === 'sit') h.pos.y = 0; else { const r = resolveBody(h.pos, prevY, 0.4, 0.3); h.pos.y = r.support; }
+    // pose
+    const m = h.mesh; m.position.copy(h.pos); m.rotation.y = h.yaw; m.rotation.x = 0;
+    if (h.state === 'sit') { m.position.y = 0.56 - 0.82 + 0.02; for (const l of u.legs) { l.hip.rotation.x = -Math.PI / 2; l.knee.rotation.x = Math.PI / 2; } for (const a of u.arms) a.rotation.x = -0.4; }
+    else if (moving) { const sp = h.speed; h.phase += dt * (sp > 2 ? 11 : 7); const amp = sp > 2 ? 0.9 : 0.5; u.legs[0].hip.rotation.x = Math.sin(h.phase) * amp; u.legs[1].hip.rotation.x = -Math.sin(h.phase) * amp; u.legs[0].knee.rotation.x = Math.max(0, -Math.sin(h.phase)) * amp; u.legs[1].knee.rotation.x = Math.max(0, Math.sin(h.phase)) * amp; u.arms[0].rotation.x = -Math.sin(h.phase) * amp * 0.7; u.arms[1].rotation.x = Math.sin(h.phase) * amp * 0.7; m.rotation.x = sp > 2 ? 0.15 : 0; }
+    else { for (const l of u.legs) { l.hip.rotation.x = 0; l.knee.rotation.x = 0; } const g = h.state === 'chat' ? Math.sin(G.time * 2.2 + h.phase) * 0.25 : 0; u.arms[0].rotation.x = -0.1 + g; u.arms[1].rotation.x = -0.1 - g * 0.6; u.head.rotation.y = h.state === 'chat' ? Math.sin(G.time * 1.3 + h.phase) * 0.3 : 0; }
+  }
 }
 
 // ───────────────────────────── Simulation ─────────────────────────────
@@ -589,6 +679,7 @@ function updatePlayerPigeon(dt) {
     me.pos.addScaledVector(me.vel, dt);
   } else {
     me.state = 'ground'; me.vel.set(0, 0, 0);
+    if (me.peckT > 0) { walkX = walkZ = 0; stroke = null; }
     if (walkX || walkZ) { const fwd = tmpV2.set(gx, 0, gz); const right = new THREE.Vector3(-fwd.z, 0, fwd.x); me.pos.addScaledVector(fwd, -walkZ * CFG.walk * dt).addScaledVector(right, walkX * CFG.walk * dt); }
   }
   if (me.pos.y > 60) { me.pos.y = 60; me.vel.y = Math.min(me.vel.y, 0); }
@@ -611,8 +702,22 @@ function updatePlayerPigeon(dt) {
     else { me.state = 'fly'; me.grounded = false; me.courseRef = rig.rotation.y; freeLook.yaw = 0; freeLook.pitch = 0; me.vel.set(gx * 1.2, 0, gz * 1.2); me.turnVel = 0; } // walked off an edge
   }
   rig.position.copy(me.pos);
-  // eat: on the ground near crumbs
-  for (const f of G.food) if (!f.taken && me.pos.y < 0.2 && me.pos.distanceTo(f.pos) < 0.55) { f.taken = true; f.mesh.visible = false; G.score++; me.food++; me.poop = Math.min(100, (me.poop || 0) + CFG.poopPerCrumb); SFX.eat(); say(me.poop >= 100 ? 'Bomb ready!' : `+1 crumb (${G.score})`, 1); setTimeout(() => respawnFood(f), 9000); }
+  // peck: a trigger action. The head goes down to the pavement for a moment (you cannot see the square while it is down),
+  // and a crumb within reach of the beak is eaten at the bottom of the dip. Pecking is the vulnerable moment.
+  let wantPeck = false;
+  if (G.inVR) { const ax = gamepadAxes(); wantPeck = ax.trig && !me.peckHeld; me.peckHeld = ax.trig; }
+  else { wantPeck = keys.KeyF && !me.fHeld; me.fHeld = !!keys.KeyF; }
+  if (wantPeck && !flying && me.grounded && !(me.peckT > 0)) { me.peckT = CFG.peckTime; me.peckAte = false; SFX.peck(); }
+  let dipK = 0;
+  if (me.peckT > 0) {
+    me.peckT -= dt; const prog = 1 - Math.max(0, me.peckT) / CFG.peckTime; dipK = Math.sin(Math.PI * Math.min(1, prog));
+    if (prog >= 0.5 && !me.peckAte) { me.peckAte = true; const bx = me.pos.x + gx * 0.15, bz = me.pos.z + gz * 0.15; let best = null, bd = CFG.peckReach;
+      for (const f of G.food) if (!f.taken && Math.abs(f.pos.y - me.pos.y) < 0.5) { const d = Math.hypot(f.pos.x - bx, f.pos.z - bz); if (d < bd) { bd = d; best = f; } }
+      if (best) { best.taken = true; best.mesh.visible = false; G.score++; me.food++; me.poop = Math.min(100, (me.poop || 0) + CFG.poopPerCrumb); SFX.eat(); say(me.poop >= 100 ? 'Bomb ready!' : `+1 crumb (${G.score})`, 1); const f = best; setTimeout(() => respawnFood(f), 9000); }
+    }
+  }
+  me.dipK = dipK; rig.position.y -= dipK * CFG.peckDip; rig.position.x += gx * dipK * 0.08; rig.position.z += gz * dipK * 0.08;
+  peckVeil.visible = dipK > 0.02; peckVeil.material.opacity = Math.min(1, dipK * 1.3);
   // bombs away
   let wantPoop = false;
   if (G.inVR) { const ax = gamepadAxes(); wantPoop = ax.poop && !me.poopHeld; me.poopHeld = ax.poop; }
@@ -675,6 +780,7 @@ function catPhysics(c, dt, prevY) {
   const climbing = c.state === 'climb' || c.state === 'traverse';
   if (!climbing) { c.vel.y -= CFG.gravity * dt; c.pos.y += c.vel.y * dt; }
   c.pos.x = THREE.MathUtils.clamp(c.pos.x, -70, 70); c.pos.z = THREE.MathUtils.clamp(c.pos.z, -76, 56);
+  pushOutOfHumans(c.pos, 0.25);
   const r = resolveBody(c.pos, prevY, 0.9, 0.25); c.wall = r.wall; c.support = r.support;
   if (r.landed) {
     if (inWater(c.pos)) { c.pos.y = 0.82; const w = waters.reduce((a, b) => Math.hypot(c.pos.x - b.x, c.pos.z - b.z) < Math.hypot(c.pos.x - a.x, c.pos.z - a.z) ? b : a); const d = Math.hypot(c.pos.x - w.x, c.pos.z - w.z) || 1; c.vel.set((c.pos.x - w.x) / d * 3, 2.5, (c.pos.z - w.z) / d * 3); c.grounded = false; if (c.isPlayer) say('Cats hate water!', 1.2); }
@@ -751,6 +857,7 @@ function updatePlayerCatVR(dt) {
     c.pos.addScaledVector(c.vel, dt);
   }
   c.pos.x = THREE.MathUtils.clamp(c.pos.x, -70, 70); c.pos.z = THREE.MathUtils.clamp(c.pos.z, -76, 56);
+  pushOutOfHumans(c.pos, 0.12);
   const r = resolveBody(c.pos, prevY, 0.35, 0.12);   // a slim body, so the paws can reach the walls
   if (r.landed) {
     if (inWater(c.pos)) { c.pos.y = 0.82; const w = waters.reduce((a, b) => Math.hypot(c.pos.x - b.x, c.pos.z - b.z) < Math.hypot(c.pos.x - a.x, c.pos.z - a.z) ? b : a); const d = Math.hypot(c.pos.x - w.x, c.pos.z - w.z) || 1; c.vel.set((c.pos.x - w.x) / d * 3, 2.5, (c.pos.z - w.z) / d * 3); c.grounded = false; say('Cats hate water!', 1.2); }
@@ -815,7 +922,7 @@ function updatePlayerCat(dt) {
     else { c.vel.y -= CFG.gravity * dt; if (touching && c.vel.y < -CFG.wallSlide && c.grip > 0) { c.vel.y = -CFG.wallSlide; c.grip -= dt * 1.5; } }
     c.pos.y += c.vel.y * dt;
     c.pos.x = THREE.MathUtils.clamp(c.pos.x, -70, 70); c.pos.z = THREE.MathUtils.clamp(c.pos.z, -76, 56);   // the building faces are at ±70 and −57
-    const falling = !c.grounded && c.vel.y < -4.5;
+    const falling = !c.grounded && c.vel.y < -4.5; pushOutOfHumans(c.pos, 0.25);
     const r = resolveBody(c.pos, prevY, !c.grounded && !falling ? CFG.mantleReach : 0.9, 0.25);
     if (r.landed) {
       if (inWater(c.pos)) { c.pos.y = 0.82; const w = waters.reduce((a, b) => Math.hypot(c.pos.x - b.x, c.pos.z - b.z) < Math.hypot(c.pos.x - a.x, c.pos.z - a.z) ? b : a); const d = Math.hypot(c.pos.x - w.x, c.pos.z - w.z) || 1; c.vel.set((c.pos.x - w.x) / d * 3, 2.5, (c.pos.z - w.z) / d * 3); c.grounded = false; say('Cats hate water!', 1.2); }
@@ -868,9 +975,9 @@ function pickDest(p, preferPerch) {
   const g = best && Math.random() < 0.7 ? best.pos.clone().add(new THREE.Vector3(rand(-1, 1), 0, rand(-1, 1))) : randomGroundSpot(); g.y = 0; pushOutOfColliders(g, 1.0);
   return { x: g.x, y: 0, z: g.z, perch: false };
 }
-function takeOff(p, scared) {
-  const cat = G.cat; p.state = 'fly'; p.dest = null; p.target = null; p.timer = 0;
-  if (scared) { p.vel.set(p.pos.x - cat.pos.x, 0, p.pos.z - cat.pos.z).normalize().multiplyScalar(2.0 + Math.random() * 0.8); p.vel.y = 1.3 + Math.random() * 0.6; p.flightT = 2.5 + Math.random() * 3; if (Math.random() < 0.35) SFX.flap(); }
+function takeOff(p, scared, from) {
+  const cat = G.cat; from = from || cat.pos; p.state = 'fly'; p.dest = null; p.target = null; p.timer = 0;
+  if (scared) { p.vel.set(p.pos.x - from.x, 0, p.pos.z - from.z).normalize().multiplyScalar(2.0 + Math.random() * 0.8); p.vel.y = 1.3 + Math.random() * 0.6; p.flightT = 2.5 + Math.random() * 3; if (Math.random() < 0.35) SFX.flap(); }
   else { p.vel.set(-Math.sin(p.yaw) * 2, 2.2, -Math.cos(p.yaw) * 2); p.flightT = 0; p.dest = pickDest(p, Math.random() < 0.3); }
 }
 
@@ -882,7 +989,8 @@ function updateAIPigeon(p, dt) {
   const toCat = tmpV.set(cat.pos.x - p.pos.x, 0, cat.pos.z - p.pos.z); const facing = dCat > 1e-3 ? (-Math.sin(p.yaw) * toCat.x + -Math.cos(p.yaw) * toCat.z) / dCat : 0;
   const pecking = p.state === 'ground' && p.hop === 0;
   const obvious = cat.state === 'pounce' || (cat.speedNow ?? 0) > 2.2;
-  const noticed = dCat < CFG.alertRadius && (obvious || (facing > 0.35 && !pecking) || (facing > 0.7 && Math.random() < dt * 1.2));
+  const covered = dCat > CFG.scareRadius && humanBlocks(p.pos, cat.pos);   // someone standing between us: the cat is out of sight
+  const noticed = !covered && dCat < CFG.alertRadius && (obvious || (facing > 0.35 && !pecking) || (facing > 0.7 && Math.random() < dt * 1.2));
   const catVisible = noticed || dCat < CFG.scareRadius;
   // react to the cat and to startled neighbours
   if (catVisible) p.fear = Math.max(p.fear, dCat < CFG.scareRadius ? 2.0 : 0.9);
@@ -891,6 +999,7 @@ function updateAIPigeon(p, dt) {
   p.timer -= dt;
   if (p.fear <= 0.5) p.reactT = undefined;
   if (p.state === 'ground') {
+    const hu = nearestHuman(p.pos, 1.2); if (hu && hu.speed > 0.4) { takeOff(p, true, hu.pos); p.flightT = 0.8 + Math.random() * 0.6; p.fear = Math.max(p.fear, 0.3); return; }   // feet! flutter out of the way
     if (p.fear > 0.5) { // take off away from the cat, after a beat of reaction time
       if (p.reactT === undefined) p.reactT = p.fear >= 1.5 ? 0.08 + Math.random() * 0.22 : 0.3 + Math.random() * 0.45;
       p.reactT -= dt; if (p.reactT > 0) { p.hop = 0; p.peck = 0; p.prevPos?.copy(p.pos); return; }
@@ -995,6 +1104,11 @@ function updateAICat(dt) {
       // walk in from far, creep at mid range, slow stalk for the last few metres; give up on ground prey that keeps walking away
       const speed = d > 7 ? CFG.catWalk : d > 3.5 ? CFG.catCreep : CFG.catStalk; c.speedNow = speed;
       c.closing = (c.closing || 0) + ((c.lastD ?? d) - d); c.lastD = d; if (!up && d < 7 && c.timer < 1 && c.closing < 0.5) c.target = null;
+      // use the crowd: if nobody is between us yet and someone stands near the line, swing in behind them first
+      if (!up && d > 3.5 && d < 18 && c.grounded && !humanBlocks(t.pos, c.pos)) {
+        let best = null, bd = 1e9; for (const h of G.humans) { const hd = Math.hypot(h.pos.x - t.pos.x, h.pos.z - t.pos.z); if (hd < 1.5 || hd > d) continue; const cx = h.pos.x + (h.pos.x - t.pos.x) / hd * 1.0, cz = h.pos.z + (h.pos.z - t.pos.z) / hd * 1.0; const detour = Math.hypot(cx - c.pos.x, cz - c.pos.z) + Math.hypot(cx - t.pos.x, cz - t.pos.z); if (detour < d * 1.5 && detour < bd) { bd = detour; best = { x: cx, z: cz }; } }
+        if (best && Math.hypot(best.x - c.pos.x, best.z - c.pos.z) > 0.6) { to.set(best.x - c.pos.x, 0, best.z - c.pos.z).normalize(); c.usingCover = true; } else c.usingCover = false;
+      } else c.usingCover = false;
       if (c.grounded) {
         const nx = c.pos.x + to.x * speed * dt, nz = c.pos.z + to.z * speed * dt;
         if (!inWater({ x: nx, y: c.pos.y, z: nz })) { c.pos.x = nx; c.pos.z = nz; c.waterBlocked = false; }
@@ -1023,7 +1137,7 @@ function updateAICat(dt) {
   const m = c.mesh; m.position.copy(c.pos); m.rotation.y = c.yaw; m.rotation.x = c.state === 'climb' ? -1.2 : 0;
   m.userData.tail.rotation.z = Math.sin(G.time * (c.state === 'pounce' ? 20 : 3)) * 0.35; m.scale.y = c.state === 'pounce' ? 1 : (c.speedNow === CFG.catStalk ? 0.7 : 1);
   // the player (as pigeon) hears a warning purr when the cat is close and closing
-  if (G.role === 'pigeon' && G.alive) { const d = c.pos.distanceTo(rig.position); if (d < 4 && !c.warned) { c.warned = true; SFX.meow(); say('Something is stalking you…', 1.6); } if (d > 6) c.warned = false; }
+  if (G.role === 'pigeon' && G.alive) { const d = c.pos.distanceTo(rig.position); if (d < 4 && !c.warned && !humanBlocks(rig.position, c.pos)) { c.warned = true; SFX.meow(); say('Something is stalking you…', 1.6); } if (d > 6) c.warned = false; }
 }
 
 function updateFeathers(dt) {
@@ -1049,10 +1163,10 @@ function tick(dt) {
   if (G.role === 'pigeon') { updatePlayerPigeon(dt); updateAICat(dt); } else { updatePlayerCat(dt); }
   for (const p of G.pigeons) if (!p.isPlayer) updateAIPigeon(p, dt);
   updatePoops(dt);
-  if (!G.inVR) { camera.rotation.set(mouse.pitch, 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
+  if (!G.inVR) { camera.rotation.set(mouse.pitch - (G.role === 'pigeon' ? (G.me?.dipK || 0) * 1.25 : 0), 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
   // crumbs bob a little so they are easy to spot from the air
   for (const f of G.food) if (!f.taken) f.mesh.rotation.y += dt * 0.6;
-  updateFeathers(dt);
+  updateHumans(dt); updateFeathers(dt);
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) msg.style.opacity = 0; }
   drawHUD(); checkEnd();
 }
@@ -1072,7 +1186,7 @@ renderer.setAnimationLoop(() => {
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
-  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. Eat crumbs to fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk. Click the game to capture the mouse.'
+  ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. Right trigger pecks: your head goes down for a moment and you eat the crumb in front of you, but you see nothing while it is down, so keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk, <code>F</code> to peck a crumb in front of you (head down, eyes on the pavement). Click the game to capture the mouse.'
   : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
