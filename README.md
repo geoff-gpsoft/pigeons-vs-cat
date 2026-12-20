@@ -55,7 +55,7 @@ within reach. Only the column shaft is too smooth to climb on desktop.
 
 On the start card, type a name, press **Host a room** and send friends the 4-letter code. They type it and press **Join**. Everyone picks a role on their own card (one cat per room: the host's choice wins, then first come), presses **Enter VR and wait** or **Wait on desktop**, and the host starts the round. Joining a round already running puts you in as a pigeon. Tick **Voice chat** to talk: you hear the players near you, from the direction they are in, and nobody beyond about 45 m.
 
-There is no game server. The host's browser runs the world and relays state over WebRTC; the only outside piece is the public PeerJS signalling service, which pairs browsers up. To use your own, run `npx peerjs --port 9000 --path /pvc` somewhere reachable and open the game with `?peer=yourhost:9000/pvc`. Players behind strict NATs may fail to connect (no TURN relay is configured). Use the GitHub Pages link for multiplayer: the microphone and the signalling socket are not available inside the claude.ai artifact frame.
+The host's browser runs the world and relays state over WebRTC, so the only server work is pairing browsers up and, for players whose networks will not connect directly, relaying their packets. Out of the box the page uses the public PeerJS signalling service with no relay, which is fine for friends on ordinary home networks. For anything more, deploy your own server: `server/` holds a Node signalling server that also serves the game and mints credentials for a coturn relay, with a Docker Compose file that runs it behind HTTPS. See [server/README.md](server/README.md). Once it is up, play from the server's own address, or keep playing from GitHub Pages and set `<meta name="pvc-server" content="https://your.domain">` in `index.html`. Open the game with `?relay=1` to force every connection through the relay and prove it works. Use the GitHub Pages link or your server for multiplayer: the microphone and the signalling socket are not available inside the claude.ai artifact frame.
 
 ## Meta Horizon Store
 
@@ -74,7 +74,7 @@ The game ships to the Store as an immersive Progressive Web App: a signed Androi
 4. Upload the APK from `bubblewrap build` in the Developer Dashboard (or with `ovr-platform-util`) to an ALPHA channel, install it on the headset from the Store's library, and play a round.
 5. Fill in the store listing, age rating, and a privacy policy that covers the microphone (voice chat is sent peer to peer and never stored), pass the Virtual Reality Checks in the dashboard, then submit to the STORE channel.
 
-Gameplay updates ship by pushing to this site; only a change to icons, permissions or the manifest needs a new package. Before submitting, replace the public PeerJS signalling service with your own PeerServer plus a TURN relay, since reviewers test multiplayer from arbitrary networks.
+Gameplay updates ship by pushing to this site; only a change to icons, permissions or the manifest needs a new package. Before submitting, deploy the server in `server/` and point the page at it with the `pvc-server` meta tag, so multiplayer works from the arbitrary networks reviewers test on.
 
 ## Develop
 
@@ -102,4 +102,5 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] People with faces, hair, hats, beards, scarves and backpacks in different heights and builds; proper walk and jog cycles, elbows, hands in laps when sitting
 - [x] Multiplayer: host a room, friends join with a 4-letter code. The host's browser is the server: it runs the flock, the cat when nobody plays it, the people and the clock, and relays everyone's creature over WebRTC. One cat per room, any number of pigeons, join a round in progress, caught pigeons fly on as ghosts, players who leave hand their creature to the AI
 - [x] Proximity voice chat: each voice plays from that player's creature with distance falloff and direction
+- [x] Self-hosted server: PeerJS signalling, the game, and short-lived TURN credentials in one Node process, coturn relay and Caddy HTTPS in Docker Compose; the page finds it by URL parameter, meta tag or its own origin
 - [ ] Cosmetics

@@ -1,0 +1,10 @@
+{
+  "name": "pigeons-vs-cat-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Signalling server for Pigeons vs Cat: PeerJS handshake, the game itself, and time-limited TURN credentials for coturn",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "express": "^4.21.0", "peer": "^1.0.2" }
+}

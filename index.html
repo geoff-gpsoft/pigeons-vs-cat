@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0b1020">
 <link rel="manifest" href="manifest.webmanifest">
+<meta name="pvc-server" content="">
 <link rel="icon" href="icons/icon-192.png">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #f3f1e8; }
@@ -1623,11 +1624,28 @@ renderer.setAnimationLoop(() => {
 // you hear whoever is near you, from the direction they are in.
 const NET = { peer: null, id: 'solo', host: false, client: false, code: '', hostConn: null, conns: new Map(), players: new Map(), name: '', ready: false, pending: null, acc: 0 };
 const netActive = () => NET.host || NET.client;
-const PEER_OPTS = (() => {   // ?peer=host:port/path points at your own PeerServer (npx peerjs --port 9000 --path /pvc); the default is the public PeerJS cloud
-  const q = new URLSearchParams(location.search).get('peer'); if (!q) return {};
-  const m = q.match(/^([^:/]+)(?::(\d+))?(\/.*)?$/); const https = location.protocol === 'https:';
-  return m ? { host: m[1], port: m[2] ? +m[2] : (https ? 443 : 80), path: m[3] || '/', secure: https } : {};
-})();
+// Where the handshake and the relay live, tried in order: a ?peer= URL (a server base like https://pvc.example.com, or the older
+// host:port/path form), the pvc-server meta tag, this page's own origin (when the game is served by its own server), and finally
+// the public PeerJS cloud with STUN only, which cannot connect players behind strict NATs. A server's /turn answers with ICE
+// servers, including short-lived credentials for its TURN relay. ?relay=1 forces every connection through the relay, to test it.
+const RELAY_ONLY = new URLSearchParams(location.search).get('relay') === '1';
+async function peerConfig() {
+  if (NET.cfg) return NET.cfg;
+  const https = location.protocol === 'https:'; const q = new URLSearchParams(location.search).get('peer'); const meta = document.querySelector('meta[name="pvc-server"]')?.content.trim();
+  const tries = [];
+  if (q) { try { const u = new URL(q.includes('://') ? q : location.protocol + '//' + q); const explicit = u.pathname.length > 1; tries.push({ host: u.hostname, port: +u.port || (u.protocol === 'https:' ? 443 : 80), path: explicit ? u.pathname : '/pvc', secure: u.protocol === 'https:', turn: u.origin + '/turn', label: u.host }); } catch (e) {} }
+  if (meta) { try { const u = new URL(meta); tries.push({ host: u.hostname, port: +u.port || (u.protocol === 'https:' ? 443 : 80), path: '/pvc', secure: u.protocol === 'https:', turn: u.origin + '/turn', label: u.host }); } catch (e) {} }
+  if (location.protocol.startsWith('http')) tries.push({ host: location.hostname, port: +location.port || (https ? 443 : 80), path: '/pvc', secure: https, turn: location.origin + '/turn', label: location.host, probe: true });
+  for (const t of tries) {
+    let ice = null; try { const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 2500); const r = await fetch(t.turn, { signal: ac.signal, cache: 'no-store' }); clearTimeout(tm); if (r.ok) ice = await r.json(); } catch (e) {}
+    if (!ice && t.probe) continue;   // our own origin is only a server if it answers
+    const config = { iceServers: ice?.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }] }; if (RELAY_ONLY) config.iceTransportPolicy = 'relay';
+    return NET.cfg = { host: t.host, port: t.port, path: t.path, secure: t.secure, config, label: t.label, relay: !!ice?.relay };
+  }
+  const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }; if (RELAY_ONLY) config.iceTransportPolicy = 'relay';
+  return NET.cfg = { config, label: 'the public PeerJS cloud', relay: false };
+}
+const peerOpts = cfg => cfg.host ? { host: cfg.host, port: cfg.port, path: cfg.path, secure: cfg.secure, config: cfg.config } : { config: cfg.config };
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const roomCode = () => Array.from({ length: 4 }, () => ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)]).join('');
 const netEl = id => document.getElementById(id);
@@ -1642,7 +1660,7 @@ function updateLobby() {
   for (const id of ['modeTrain', 'modeTune']) netEl(id).classList.toggle('off', on);
   if (!on) return;
   const who = [...NET.players.values()].map(p => `${p.voice ? '🎙 ' : ''}${p.name}${p.id === NET.id ? ' (you)' : ''}${NET.host && p.id === NET.id || NET.client && p.id === NET.hostConn?.peer ? ' · host' : ''} · ${p.role}`).join(',  ');
-  netStatus(`Room ${NET.code} · ${NET.players.size} player${NET.players.size === 1 ? '' : 's'}: ${who}.` + (NET.host ? ' Friends join with the code. Everyone picks a role; one cat only. You start the round.' : (NET.pending ? ' The host has started: press Enter VR or Play on desktop to jump in.' : ' Press Enter VR or Play on desktop, then wait for the host to start.')));
+  netStatus(`Room ${NET.code} · ${NET.players.size} player${NET.players.size === 1 ? '' : 's'}: ${who}.` + (NET.cfg && !NET.cfg.relay ? ' No relay on this server: players behind strict networks may not connect.' : '') + (NET.host ? ' Friends join with the code. Everyone picks a role; one cat only. You start the round.' : (NET.pending ? ' The host has started: press Enter VR or Play on desktop to jump in.' : ' Press Enter VR or Play on desktop, then wait for the host to start.')));
   btnVR.textContent = NET.client ? 'Enter VR and wait' : 'Enter VR'; btnDesk.textContent = NET.client ? 'Wait on desktop' : 'Play on desktop';
 }
 function netLeave(keepStatus, reason) {
@@ -1654,19 +1672,21 @@ function netLeave(keepStatus, reason) {
   for (const p of G.pigeons) if (p.remote) { p.remote = false; p.owner = null; delete p.netPos; } if (G.cat && G.cat.remote) { G.cat.remote = false; G.cat.owner = null; delete G.cat.netPos; }
   updateLobby(); if (!keepStatus) netStatus('Play alone, or host a room and send friends the code.'); btnVR.textContent = btnVR.disabled ? btnVR.textContent : 'Enter VR'; btnDesk.textContent = 'Play on desktop';
 }
-function hostRoom() {
+async function hostRoom() {
   if (typeof Peer === 'undefined') return netStatus('Multiplayer needs the PeerJS library, which did not load.');
-  netLeave(true); setMode('round'); const code = roomCode(); const peer = new Peer('pvc-' + code + '-h', PEER_OPTS); NET.peer = peer; NET.code = code; NET.host = true; netStatus('Opening a room…');
+  netLeave(true); setMode('round'); netStatus('Finding the server…'); const cfg = await peerConfig(); if (NET.peer) return;
+  const code = roomCode(); const peer = new Peer('pvc-' + code + '-h', peerOpts(cfg)); NET.peer = peer; NET.code = code; NET.host = true; netStatus(`Opening a room via ${cfg.label}…`);
   peer.on('open', id => { NET.id = id; NET.players.set(id, { id, name: NET.name, role: G.role }); updateLobby(); });
   peer.on('connection', conn => hookConn(conn));
   peer.on('call', onCall);
   peer.on('error', e => { if (e.type === 'unavailable-id') hostRoom(); else { netStatus('Room error: ' + e.type + '. Check your connection and try again.'); if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') netLeave(true); } });
   peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
 }
-function joinRoom(code) {
+async function joinRoom(code) {
   if (typeof Peer === 'undefined') return netStatus('Multiplayer needs the PeerJS library, which did not load.');
   code = (code || '').trim().toUpperCase(); if (code.length !== 4) return netStatus('Room codes are 4 characters.');
-  netLeave(true); setMode('round'); const peer = new Peer(PEER_OPTS); NET.peer = peer; NET.code = code; NET.client = true; netStatus('Joining ' + code + '…');
+  netLeave(true); setMode('round'); netStatus('Finding the server…'); const cfg = await peerConfig(); if (NET.peer) return;
+  const peer = new Peer(peerOpts(cfg)); NET.peer = peer; NET.code = code; NET.client = true; netStatus(`Joining ${code} via ${cfg.label}…`);
   peer.on('open', id => { NET.id = id; const conn = peer.connect('pvc-' + code + '-h', { reliable: true, serialization: 'json', metadata: { name: NET.name, role: G.role } }); NET.hostConn = conn; hookConn(conn); });
   peer.on('call', onCall);
   peer.on('error', e => { if (e.type === 'peer-unavailable') { netLeave(true); netStatus('No room ' + code + ' is open.'); } else { netStatus('Connection error: ' + e.type + '.'); if (e.type !== 'disconnected') netLeave(true); } });
@@ -1849,7 +1869,7 @@ netEl('btnJoin').onclick = () => { needName(); audioInit(); joinRoom(netEl('netC
 netEl('netCode').onkeydown = e => { if (e.key === 'Enter') netEl('btnJoin').click(); };
 netEl('btnLeave').onclick = () => netLeave();
 netEl('netVoice').onchange = e => { audioInit(); voiceSet(e.target.checked); };
-window.__pvcNet = { NET, VOICE, hostRoom, joinRoom, netLeave, buildRound, applySnap, buildSnap, voiceSet };
+window.__pvcNet = { NET, VOICE, hostRoom, joinRoom, netLeave, buildRound, applySnap, buildSnap, voiceSet, peerConfig };
 
 // ───────────────────────────── Menu / VR entry ─────────────────────────────
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');

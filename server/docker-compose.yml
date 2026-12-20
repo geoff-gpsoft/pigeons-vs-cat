@@ -1,0 +1,39 @@
+# Pigeons vs Cat: the whole online stack on one small VPS.
+#   game    the signalling server, the game page and /turn credentials (Node)
+#   caddy   HTTPS with automatic certificates in front of it (WebSockets included)
+#   coturn  the TURN relay, on the host network so UDP relay ports work
+# Copy .env.example to .env, fill it in, then: docker compose up -d
+services:
+  game:
+    build: { context: .., dockerfile: server/Dockerfile }
+    restart: unless-stopped
+    environment:
+      PORT: 9000
+      TURN_HOST: ${TURN_HOST}
+      TURN_SECRET: ${TURN_SECRET}
+      TURN_PORT: 3478
+      TURN_TLS_PORT: ${TURN_TLS_PORT:-0}
+    expose: ["9000"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: ${DOMAIN} }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [game]
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host
+    command: >
+      -n --log-file=stdout --no-cli --fingerprint
+      --listening-port=3478 --min-port=49160 --max-port=49200
+      --use-auth-secret --static-auth-secret=${TURN_SECRET} --realm=${DOMAIN}
+      ${PUBLIC_IP:+--external-ip=${PUBLIC_IP}}
+      --no-multicast-peers --no-tlsv1 --no-tlsv1_1
+volumes:
+  caddy_data:
+  caddy_config:
