@@ -53,7 +53,9 @@
     <div class="modes">
       <div class="mode sel" id="modeRound">Round · 3 minutes, last pigeon standing</div>
       <div class="mode" id="modeTrain">Training · step through every move, no clock</div>
+      <div class="mode" id="modeTune">Tuner · teach it your moves</div>
     </div>
+    <p class="sub" id="tuneNote" style="font-size:12px;margin-top:-8px"></p>
     <div class="btns">
       <button id="btnVR" disabled>Checking VR…</button>
       <button id="btnDesk">Play on desktop</button>
@@ -95,7 +97,7 @@ const CFG = {
   // one side banks you the other way. Your heading chases your gaze and looking up or down climbs or dives. Arms out glide:
   // the sink is gentle, a dropped hand banks you that way, looking down dives for speed. Flap now and then to keep height.
   flapLift: 3.2, flapThrust: 3.2, flapMinStrength: 0.7, flapMaxStrength: 1.5, bankRate: 1.8, flapDown: 0.4, flapScale: 1.5, flapGate: 0.3,
-  flyGravity: 4.5, vertDrag: 0.9, flyDrag: 0.2, glideDrag: 0.05, glideLift: 3.6, glideSink: 1.0, glideSpread: 0.5, glideFull: 0.9, glideBank: 1.5, maxSpeed: 13, maxClimb: 4.5, yawRate: 2.6, pitchRate: 3.0, hoverSpeed: 0.5,
+  flyGravity: 4.5, vertDrag: 0.9, flyDrag: 0.2, glideDrag: 0.05, glideLift: 3.6, glideSink: 1.0, glideSpread: 0.5, glideFull: 0.9, glideBank: 1.5, tiltFwd: 0.93, tiltHover: -0.5, tiltBack: -1.93, bankScale: 2.5, maxSpeed: 13, maxClimb: 4.5, yawRate: 2.6, pitchRate: 3.0, hoverSpeed: 0.5,
   hopSpeed: 0.75, hopUp: 1.3,   // on foot a pigeon hops: each stick push (or key press) is one hop, so you hop, and hop, and hop
   peckTime: 0.35, peckLookDown: 0.5, peckReach: 0.55,   // a peck only works while you are looking down (gaze more than ~30° below level), and it takes a beat
   poopPerCrumb: 34, poopGravity: 9.0, poopDrag: 0.12, poopStun: 2.5, poopHitBonus: 5,
@@ -546,6 +548,7 @@ const SFX = {
 };
 
 // ───────────────────────────── Game state ─────────────────────────────
+const CFG_DEFAULTS = { ...CFG };
 const G = {
   role: 'pigeon', running: false, inVR: false, time: 0, left: CFG.roundSeconds,
   pigeons: [], cat: null, food: [], feathers: [], humans: [], score: 0, alive: true, winner: null,
@@ -612,12 +615,12 @@ function buildHandVisuals() {
   }
 }
 function gamepadAxes() {
-  const s = renderer.xr.getSession(); const out = { lx: 0, ly: 0, rx: 0, ry: 0, trig: false, btnA: false, poop: false, skip: false };
+  const s = renderer.xr.getSession(); const out = { lx: 0, ly: 0, rx: 0, ry: 0, trig: false, btnA: false, poop: false, skip: false, yes: false, no: false };
   if (!s) return out;
   for (const src of s.inputSources) {
     const gp = src.gamepad; if (!gp) continue; const ax = gp.axes; const x = ax[2] ?? ax[0] ?? 0, y = ax[3] ?? ax[1] ?? 0;
     const face = gp.buttons[4]?.pressed || gp.buttons[5]?.pressed;
-    if (src.handedness === 'left') { out.lx = x; out.ly = y; out.poop = out.poop || gp.buttons[0]?.pressed || face; out.skip = out.skip || face; } else { out.rx = x; out.ry = y; out.trig = out.trig || (gp.buttons[0]?.pressed) || (gp.buttons[1]?.pressed); out.btnA = out.btnA || face; out.poop = out.poop || face; }
+    if (src.handedness === 'left') { out.lx = x; out.ly = y; out.poop = out.poop || gp.buttons[0]?.pressed || face; out.skip = out.skip || face; } else { out.rx = x; out.ry = y; out.trig = out.trig || (gp.buttons[0]?.pressed) || (gp.buttons[1]?.pressed); out.btnA = out.btnA || face; out.poop = out.poop || face; out.yes = out.yes || gp.buttons[4]?.pressed; out.no = out.no || gp.buttons[5]?.pressed; }
   }
   return out;
 }
@@ -652,6 +655,7 @@ let msgTimer = 0;
 function say(text, secs = 2.2) { msg.textContent = text; msg.style.opacity = 1; msgTimer = secs; G.vrMsg = text; }
 function drawHUD() {
   const left = Math.max(0, Math.ceil(G.left)); const alive = G.pigeons.filter(p => p.alive).length;
+  if (G.tune) { const u = G.tune, st = u.steps[u.i]; drawHUDLines(`Tuner ${u.i + 1}/${u.steps.length} ${st.title}`, u.phase === 'play' ? st.play : st.ask, u.text, u.phase === 'play'); return; }
   if (G.train) { const t = G.train, st = t.steps[t.i]; const pr = st.progress ? ` ${Math.round(st.progress(t.s) * 100)}%` : ''; drawHUDLines(`${t.i + 1}/${t.steps.length} ${st.title}${pr}`, st.hint, telemetry(), t.doneT > 0); return; }
   const line1 = G.role === 'pigeon' ? `Crumbs ${G.score}   Pigeons left ${alive}` : `Caught ${G.cat.caught}   Pigeons left ${alive}`;
   const perched = G.role === 'pigeon' && G.me?.grounded && G.me.support > 0.3 ? `   Perched ${G.me.support.toFixed(1)} m` : (G.role === 'cat' && G.cat && G.cat.grip < CFG.grip - 0.1 ? `   Grip ${'▮'.repeat(Math.ceil(G.cat.grip / CFG.grip * 6))}${'▯'.repeat(6 - Math.ceil(G.cat.grip / CFG.grip * 6))}` : '');
@@ -671,6 +675,90 @@ function drawHUDLines(l1, l2, l3, gold) {
   c.fillStyle = gold ? '#ffd166' : '#fff'; c.font = 'bold 30px system-ui'; c.fillText(l1, 18, 40);
   c.fillStyle = '#ffd166'; c.font = '20px system-ui'; const words = l2.split(' '); let line = '', y = 74; for (const w of words) { const test = line ? line + ' ' + w : w; if (c.measureText(test).width > 476 && line) { c.fillText(line, 18, y); y += 26; line = w; if (y > 126) break; } else line = test; } if (y <= 126) c.fillText(line, 18, y);
   c.fillStyle = '#cfd6e6'; c.font = '19px ui-monospace, monospace'; c.fillText(l3, 18, 160); hudTex.needsUpdate = true;
+}
+
+// ───────────────────────────── Tuner ─────────────────────────────
+// Calibration for the controller moves. Each step asks for the move you feel should mean an action, records your hands for a
+// few seconds, derives the settings from the recording, then plays the move back live so you can feel it and say whether it
+// is right. Accepted settings are kept in the browser and used by every later round.
+const TUNE_KEY = 'pvc-tuning-v1';
+function loadTuning() { try { const t = JSON.parse(localStorage.getItem(TUNE_KEY) || '{}'); Object.assign(CFG, t); return t; } catch (e) { return {}; } }
+function saveTuning(vals) { const t = loadTuning(); Object.assign(t, vals); Object.assign(CFG, vals); localStorage.setItem(TUNE_KEY, JSON.stringify(t)); updateTuneNote(); }
+function resetTuning() { const t = loadTuning(); for (const k in t) if (k in CFG_DEFAULTS) CFG[k] = CFG_DEFAULTS[k]; localStorage.removeItem(TUNE_KEY); updateTuneNote(); }
+function updateTuneNote() { const n = Object.keys(loadTuning()).length; const el = document.getElementById('tuneNote'); el.innerHTML = n ? `Using your saved tuning (${n} settings). <a href="#" id="tuneReset">Reset to defaults</a>` : 'No saved tuning yet: run the Tuner in VR to fit the controls to your arms.'; const a = document.getElementById('tuneReset'); if (a) a.onclick = e => { e.preventDefault(); resetTuning(); }; }
+const r2 = x => Math.round(x * 100) / 100;
+// per-frame numbers from a recording: hand velocities, tilt, spread, lean
+function recStats(rec) {
+  const out = []; for (let i = 1; i < rec.length; i++) { const a = rec[i - 1], b = rec[i]; const dt = Math.max(b.t - a.t, 1e-3);
+    const vL = b.L.clone().sub(a.L).divideScalar(dt), vR = b.R.clone().sub(a.R).divideScalar(dt);
+    out.push({ t: b.t, vL, vR, down: Math.min(-vL.y, -vR.y), tilt: b.tilt, spread: b.L.distanceTo(b.R), lean: (b.R.y - b.L.y) / Math.max(b.L.distanceTo(b.R), 0.3), yL: b.L.y, yR: b.R.y, eye: b.eye, hsp: Math.max(Math.hypot(vL.x, vL.z), Math.hypot(vR.x, vR.z)), lowY: Math.min(b.L.y, b.R.y) }); }
+  return out;
+}
+const peakFrame = st => st.reduce((m, f) => f.down > m.down ? f : m, { down: -1 });
+const mean = (st, f) => st.length ? st.reduce((a, x) => a + f(x), 0) / st.length : 0;
+const strokeTilt = st => { const p = peakFrame(st); if (p.down < 0.3) return null; const i = st.indexOf(p); const w = st.slice(Math.max(0, i - 3), i + 4); return mean(w, f => f.tilt); };
+const TUNER = {
+  pigeon: [
+    { title: 'Flap', ask: 'Do three normal flaps, the way you would fly along.', secs: 4,
+      measure: (st, v) => { const p = peakFrame(st).down; if (p < 0.3) return { fail: 'I did not see both hands swing down together. Try bigger strokes.' }; return { cfg: { flapScale: r2(p), flapDown: r2(THREE.MathUtils.clamp(p * 0.35, 0.15, 1.2)) }, note: `your stroke: ${r2(p)} m/s down` }; },
+      play: 'Flap again. Each stroke should register at about strength 1.', live: me => me.lastStroke ? `stroke ${me.lastStroke.strength.toFixed(2)}  fwd ${me.lastStroke.fwd.toFixed(2)}  alt ${me.pos.y.toFixed(1)}` : 'waiting for a stroke' },
+    { title: 'Forward stroke', ask: 'Flap the way that should fly you forward.', secs: 3,
+      measure: (st, v) => { const t = strokeTilt(st); if (t === null) return { fail: 'No stroke seen. Flap once, clearly.' }; if (v.tiltHover !== undefined && t <= v.tiltHover + 0.15) return { fail: 'That tilt is too close to your hover stroke. Tilt the hands further forward.' }; return { cfg: { tiltFwd: r2(t) }, note: `forward tilt ${r2(t)}` }; },
+      play: 'Flap forward again: fwd should read close to 1.', live: me => me.lastStroke ? `stroke fwd ${me.lastStroke.fwd.toFixed(2)}  speed ${Math.hypot(me.vel.x, me.vel.z).toFixed(1)}` : 'waiting for a stroke' },
+    { title: 'Hover stroke', ask: 'Flap the way that should hold you in place.', secs: 3,
+      measure: (st, v) => { const t = strokeTilt(st); if (t === null) return { fail: 'No stroke seen. Flap once, clearly.' }; if (v.tiltFwd !== undefined && t >= v.tiltFwd - 0.15) return { fail: 'That is the same tilt as your forward stroke. Tilt the hands back a little.' }; return { cfg: { tiltHover: r2(t) }, note: `hover tilt ${r2(t)}` }; },
+      play: 'Hover again: fwd should read near 0.', live: me => me.lastStroke ? `stroke fwd ${me.lastStroke.fwd.toFixed(2)}  speed ${Math.hypot(me.vel.x, me.vel.z).toFixed(1)}` : 'waiting for a stroke' },
+    { title: 'Backward stroke', ask: 'Flap the way that should fly you backward.', secs: 3,
+      measure: (st, v) => { const t = strokeTilt(st); if (t === null) return { fail: 'No stroke seen. Flap once, clearly.' }; if (v.tiltHover !== undefined && t >= v.tiltHover - 0.15) return { fail: 'That is the same tilt as your hover stroke. Tilt the hands further back.' }; return { cfg: { tiltBack: r2(t) }, note: `backward tilt ${r2(t)}` }; },
+      play: 'Fly backward again: fwd should read near -1.', live: me => me.lastStroke ? `stroke fwd ${me.lastStroke.fwd.toFixed(2)}  speed ${Math.hypot(me.vel.x, me.vel.z).toFixed(1)}` : 'waiting for a stroke' },
+    { title: 'Wings in', ask: 'Hold your hands where they are when you are NOT gliding, and keep still.', secs: 2,
+      measure: st => ({ cfg: {}, vals: { spreadRest: r2(mean(st, f => f.spread)) }, note: `hands ${r2(mean(st, f => f.spread))} m apart` }), play: 'Keep them there: glide should read 0%.', live: me => `glide ${Math.round((me.glideNow || 0) * 100)}%` },
+    { title: 'Glide', ask: 'Hold your wings out the way you would glide, and keep still.', secs: 2,
+      measure: (st, v) => { const g = mean(st, f => f.spread), rest = v.spreadRest ?? 0.3; if (g - rest < 0.15) return { fail: 'That is not much wider than wings in. Hold them further out.' }; return { cfg: { glideSpread: r2(rest + 0.3 * (g - rest)), glideFull: r2(rest + 0.8 * (g - rest)) }, note: `wings out ${r2(g)} m` }; },
+      play: 'Hold the glide: it should read near 100%, and drop as you bring your hands in.', live: me => `glide ${Math.round((me.glideNow || 0) * 100)}%  sink ${me.vel.y.toFixed(1)}` },
+    { title: 'Bank left', ask: 'Gliding, hold the lean that should bank you to the left.', secs: 2,
+      measure: (st, v) => { const l = mean(st, f => f.lean); if (l < 0.06) return { fail: 'Your left hand needs to be lower than your right for a left bank. Lean more.' }; const o = v.bankRight; return { cfg: { bankScale: r2(1 / (o ? (l + o) / 2 : l)) }, vals: { bankLeft: r2(l) }, note: `lean ${r2(l)}` }; },
+      play: 'Lean left again: bank should read near +1 and you should turn left.', live: me => `bank ${(me.bankNow || 0).toFixed(2)}  glide ${Math.round((me.glideNow || 0) * 100)}%` },
+    { title: 'Bank right', ask: 'Gliding, hold the lean that should bank you to the right.', secs: 2,
+      measure: (st, v) => { const l = -mean(st, f => f.lean); if (l < 0.06) return { fail: 'Your right hand needs to be lower than your left for a right bank. Lean more.' }; const o = v.bankLeft; return { cfg: { bankScale: r2(1 / (o ? (l + o) / 2 : l)) }, vals: { bankRight: r2(l) }, note: `lean ${r2(l)}` }; },
+      play: 'Lean right again: bank should read near -1 and you should turn right.', live: me => `bank ${(me.bankNow || 0).toFixed(2)}  glide ${Math.round((me.glideNow || 0) * 100)}%` },
+    { title: 'Done', ask: 'That is every move. Your settings are saved. Press skip to go round again.', secs: 0 },
+  ],
+  cat: [
+    { title: 'Ground', ask: 'Hold both paws where the ground should be, and keep still.', secs: 2,
+      measure: st => { const y = mean(st, f => f.lowY), eye = mean(st, f => f.eye); if (eye < 0.5) return { fail: 'I could not read your eye height. Stand up and try again.' }; return { cfg: { pawFloor: r2(THREE.MathUtils.clamp((y + 0.02) / eye, 0.12, 0.7)) }, note: `ground ${r2(y)} m below your eyes at ${r2(eye)} m` }; },
+      play: 'Touch the ground with a paw: it should read "on the ground".', live: me => `${paws.some(p => p.touching) ? 'paw on the ground' : 'paws in the air'}  speed ${(me.speedNow || 0).toFixed(1)}` },
+    { title: 'Run', ask: 'Run on the spot: push the ground behind you, hand over hand, as fast as you would want to run.', secs: 4,
+      measure: st => { const floorY = mean(st, f => f.eye) * CFG.pawFloor + 0.05; const push = st.filter(f => f.lowY < floorY && f.hsp > 0.3); if (push.length < 10) return { fail: 'I did not see pushes along the ground. Reach down to the ground as you push.' }; const v = mean(push, f => f.hsp); return { cfg: { pawGain: r2(THREE.MathUtils.clamp(4.5 / v, 1.5, 7)) }, note: `your push: ${r2(v)} m/s` }; },
+      play: 'Run again: speed should reach about 4.5. Smaller pushes walk, tiny ones stalk.', live: me => `speed ${(me.speedNow || 0).toFixed(1)}  ${paws.some(p => p.touching) ? 'pushing' : 'air'}` },
+    { title: 'Leap', ask: 'Slam both paws down and let go, three times, the way that should launch you.', secs: 4,
+      measure: st => { const p = peakFrame(st).down; if (p < 0.5) return { fail: 'I did not see both paws slam down together.' }; return { cfg: { pawJump: r2(THREE.MathUtils.clamp(6 / p, 1.5, 10)) }, note: `slam ${r2(p)} m/s` }; },
+      play: 'Leap again: launch should read about 6 m/s up.', live: me => `${me.grounded ? 'on the ground' : 'launch ' + me.vel.y.toFixed(1) + ' m/s'}  height ${me.pos.y.toFixed(1)}` },
+    { title: 'Done', ask: 'That is every move. Your settings are saved. Press skip to go round again.', secs: 0 },
+  ],
+};
+function startTuner() { G.tune = { steps: TUNER[G.role], i: -1, vals: {}, rec: [], phase: 'ask', t: 0, text: '' }; tuneStep(0); }
+function tuneStep(i) {
+  const u = G.tune; u.i = i % u.steps.length; u.phase = 'ask'; u.t = 3; u.rec = []; u.text = ''; u.draft = null;
+  const me = G.me; me.pos.set(-30, 0, 20); me.vel.set(0, 0, 0); me.state = me.isPlayer && G.role === 'pigeon' ? 'ground' : me.state; if (G.role === 'pigeon') { me.grounded = true; me.hopping = false; me.lastStroke = null; } rig.position.copy(me.pos);
+  say(`${u.i + 1}/${u.steps.length} ${u.steps[u.i].title}: ${u.steps[u.i].ask}`, 6);
+}
+function tuneSample() {
+  const u = G.tune; camera.getWorldQuaternion(tmpQ); _hf.set(0, 0, -1).applyQuaternion(tmpQ); _hf.y = 0; _hf.normalize(); rig.getWorldQuaternion(tmpQ);
+  const L = handSign(0) < 0 ? ctrl[0] : ctrl[1], R = L === ctrl[0] ? ctrl[1] : ctrl[0];
+  u.rec.push({ t: G.time, L: L.position.clone(), R: R.position.clone(), tilt: handTilt(0, tmpQ) + handTilt(1, tmpQ), eye: camera.position.y });
+}
+function updateTuner(dt) {
+  const u = G.tune; if (!u) return; const me = G.me, step = u.steps[u.i]; const ax = G.inVR ? gamepadAxes() : { skip: !!keys.KeyN, yes: !!keys.Enter, no: !!keys.Backspace };
+  const edge = k => { const now = !!ax[k]; const was = !!u['held_' + k]; u['held_' + k] = now; return now && !was; };
+  if (edge('skip')) { tuneStep(u.i + 1); return; }
+  if (step.secs === 0) return;
+  if (u.phase === 'ask') { u.t -= dt; u.text = `get ready… ${Math.ceil(u.t)}`; if (u.t <= 0) { u.phase = 'record'; u.t = step.secs; u.rec = []; } }
+  else if (u.phase === 'record') { tuneSample(); u.t -= dt; u.text = `recording… ${u.t.toFixed(1)} s`; if (u.t <= 0) {
+      const res = step.measure(recStats(u.rec), u.vals);
+      if (res.fail) { say(res.fail, 5); u.phase = 'ask'; u.t = 4; }
+      else { Object.assign(u.vals, res.vals || {}); u.draft = res.cfg; Object.assign(CFG, res.cfg); u.phase = 'play'; u.text = ''; for (let i = 0; i < 2; i++) { ctrlPrev[i].copy(ctrl[i].position); if (G.role === 'cat') pawWorld(i, paws[i].last); } if (G.cat) G.cat.pawHist = []; say(`${res.note}. ${step.play} Then A to keep it, B to redo.`, 8); } } }
+  else if (u.phase === 'play') { u.text = step.live(me) + '   A keep · B redo'; if (edge('yes')) { saveTuning(u.draft || {}); SFX.eat(); say('Kept.', 1.2); tuneStep(u.i + 1); } else if (edge('no')) { say('Again, then.', 1.5); u.phase = 'ask'; u.t = 3; } }
 }
 
 // ───────────────────────────── Training course ─────────────────────────────
@@ -754,7 +842,7 @@ function startRound(vr) {
   overlay.style.display = 'none'; endEl.style.display = 'none'; hud.style.display = 'block';
   say(G.role === 'pigeon' ? 'Eat crumbs. Watch for the cat.' : 'Stalk. Charge a leap. Climb anything.', 3);
   if (G.role === 'pigeon') SFX.coo(); else SFX.meow();
-  G.train = null; if (G.mode === 'training') { G.left = 0; startTraining(); }
+  G.train = null; G.tune = null; if (G.mode === 'training') { G.left = 0; startTraining(); } else if (G.mode === 'tuner') { G.left = 0; startTuner(); }
 }
 function endRound(title, sub) {
   G.running = false; G.winner = title; document.getElementById('crosshair').style.display = 'none';
@@ -909,6 +997,9 @@ function handSign(i) { // +1 for the right hand, -1 for the left
 }
 const _hf = new THREE.Vector3(), _cu = new THREE.Vector3(), _cf = new THREE.Vector3();
 // Read the controllers for one frame. Returns a stroke when both hands swing down together.
+function handTilt(i, rigQ) { _cu.set(0, 1, 0).applyQuaternion(ctrl[i].quaternion).applyQuaternion(rigQ); _cf.set(0, 0, -1).applyQuaternion(ctrl[i].quaternion).applyQuaternion(rigQ); return _cu.dot(_hf) + _cf.dot(_hf) * 0.35; }
+// forward share of a stroke from the hands' tilt: 1 at the calibrated forward tilt, 0 at hover, -1 at the backward tilt
+function fwdFromTilt(t) { const { tiltFwd: f, tiltHover: h, tiltBack: b } = CFG; return THREE.MathUtils.clamp(t >= h ? (t - h) / Math.max(f - h, 0.05) : -(h - t) / Math.max(h - b, 0.05), -1, 1); }
 function readWings(dt) {
   const out = { stroke: null, spread: 0, glide: 0 };
   camera.getWorldQuaternion(tmpQ); _hf.set(0, 0, -1).applyQuaternion(tmpQ); _hf.y = 0; _hf.normalize();   // head forward, horizontal, world
@@ -918,18 +1009,17 @@ function readWings(dt) {
     ctrlVel[i].copy(ctrl[i].position).sub(ctrlPrev[i]).divideScalar(Math.max(dt, 1e-3)); ctrlPrev[i].copy(ctrl[i].position);
     const vy = ctrlVel[i].y; if (vy < -CFG.flapDown) down++; strength[i] = THREE.MathUtils.clamp(-vy / CFG.flapScale, 0, CFG.flapMaxStrength);
     // tilt of the controller's top face toward the head's forward direction: leading edge down = forward thrust
-    _cu.set(0, 1, 0).applyQuaternion(ctrl[i].quaternion).applyQuaternion(tmpQ); _cf.set(0, 0, -1).applyQuaternion(ctrl[i].quaternion).applyQuaternion(tmpQ);
-    tilt += _cu.dot(_hf) + _cf.dot(_hf) * 0.35;
+    tilt += handTilt(i, tmpQ);
   }
   out.spread = ctrl[0].position.distanceTo(ctrl[1].position);
   const yR = handSign(0) > 0 ? ctrl[0].position.y : ctrl[1].position.y, yL = handSign(0) > 0 ? ctrl[1].position.y : ctrl[0].position.y;
   out.glide = Math.abs(yR - yL) < 0.5 ? THREE.MathUtils.clamp((out.spread - CFG.glideSpread) / (CFG.glideFull - CFG.glideSpread), 0, 1) : 0;
-  out.bank = THREE.MathUtils.clamp((yR - yL) / Math.max(out.spread, 0.3) * 2.5, -1, 1);   // right hand lower = bank right
+  out.bank = THREE.MathUtils.clamp((yR - yL) / Math.max(out.spread, 0.3) * CFG.bankScale, -1, 1);   // right hand lower = bank right
   G.me.flapCool = Math.max(0, (G.me.flapCool || 0) - dt);
   if (down === 2 && (strength[0] + strength[1]) / 2 > CFG.flapGate && G.me.flapCool === 0) {
     G.me.flapCool = 0.28;
     const sR = handSign(0) > 0 ? strength[0] : strength[1], sL = handSign(0) > 0 ? strength[1] : strength[0];
-    out.stroke = { strength: THREE.MathUtils.clamp((sL + sR) / 2, CFG.flapMinStrength, CFG.flapMaxStrength), fwd: THREE.MathUtils.clamp(0.35 + tilt / 2 * 1.4, -1, 1), bank: THREE.MathUtils.clamp(sR - sL, -1, 1) };
+    out.stroke = { strength: THREE.MathUtils.clamp((sL + sR) / 2, CFG.flapMinStrength, CFG.flapMaxStrength), fwd: fwdFromTilt(tilt), bank: THREE.MathUtils.clamp(sR - sL, -1, 1) };
   }
   return out;
 }
@@ -1388,7 +1478,7 @@ function arcClear(from, dx, dz, sol) { // does a leap along (dx,dz) with solutio
   return true;
 }
 function updateAICat(dt) {
-  if (G.train) { const c = G.cat; c.pos.set(80, 0, 50); c.mesh.visible = false; c.stunT = 1e9; return; }   // training: the cat stays home
+  if (G.train || G.tune) { const c = G.cat; c.pos.set(80, 0, 50); c.mesh.visible = false; c.stunT = 1e9; return; }   // training: the cat stays home
   const c = G.cat; c.cooldown = Math.max(0, c.cooldown - dt); c.timer -= dt; const prevY = c.pos.y;
   if (!c.avoid) c.avoid = new Map(); for (const [p, t] of c.avoid) { if (t <= G.time) c.avoid.delete(p); }
   const giveUp = (why) => { if (c.target) c.avoid.set(c.target, G.time + 12); c.target = null; c.state = 'stalk'; c.climbT = 0; };
@@ -1457,7 +1547,7 @@ function updateFeathers(dt) {
 }
 
 function checkEnd() {
-  if (G.train) return;
+  if (G.train || G.tune) return;
   const alive = G.pigeons.filter(p => p.alive);
   if (G.role === 'pigeon') {
     if (!G.alive) { const survivors = alive.length; endRound('Caught!', `You ate ${G.score} crumbs. ${survivors} pigeon${survivors === 1 ? '' : 's'} still out there.`); return; }
@@ -1472,8 +1562,9 @@ function checkEnd() {
 // ───────────────────────────── Main loop ─────────────────────────────
 const clock = new THREE.Clock();
 function tick(dt) {
-  G.time += dt; if (!G.train) G.left -= dt;
-  if (G.role === 'pigeon') { updatePlayerPigeon(dt); updateAICat(dt); } else { updatePlayerCat(dt); }
+  G.time += dt; if (!G.train && !G.tune) G.left -= dt;
+  const frozen = G.tune && G.tune.phase !== 'play';
+  if (G.role === 'pigeon') { if (!frozen) updatePlayerPigeon(dt); updateAICat(dt); } else if (!frozen) updatePlayerCat(dt);
   for (const p of G.pigeons) if (!p.isPlayer) updateAIPigeon(p, dt);
   updatePoops(dt);
   if (!G.inVR) { camera.rotation.set(mouse.pitch, 0, 0, 'YXZ'); rig.rotation.y = mouse.yaw; }
@@ -1481,7 +1572,7 @@ function tick(dt) {
   for (const f of G.food) if (!f.taken) f.mesh.rotation.y += dt * 0.6;
   updateHumans(dt); updateFeathers(dt);
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) msg.style.opacity = 0; }
-  updateTraining(dt); drawHUD(); checkEnd();
+  updateTraining(dt); updateTuner(dt); drawHUD(); checkEnd();
 }
 window.__pvcTick = tick;
 renderer.setAnimationLoop(() => {
@@ -1502,8 +1593,9 @@ function setRole(r) { G.role = r; document.getElementById('rolePigeon').classLis
   ? 'VR: swing both arms down to flap: a couple of strokes gets you up and going. Then hold your arms out and glide: you fly where you look, so turn your head to carve a turn, look up to climb, look down to dive for speed. Drop a hand to bank that way. Flap now and then to keep your height. Tilt your hands well back as you stroke to hover or fly backward; stroke harder on one side to bank. Airborne, the right stick only looks around. Land on anything. On foot you hop: push the left stick for one hop and push again for the next, flick the right stick for a hop-turn. To eat, look down at the crumb and pull the right trigger: a peck only works with your head down, so while you eat you cannot watch the square. Keep a flockmate on lookout. Crumbs fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide (<code>A</code>/<code>D</code> bank), hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> hop (one press, one hop), look down at a crumb and press <code>F</code> to peck it (a peck only works while you are looking down). Click the game to capture the mouse.'
   : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
-function setMode(m) { G.mode = m; document.getElementById('modeRound').classList.toggle('sel', m === 'round'); document.getElementById('modeTrain').classList.toggle('sel', m === 'training'); }
-document.getElementById('modeRound').onclick = () => setMode('round'); document.getElementById('modeTrain').onclick = () => setMode('training'); G.mode = 'round';
+function setMode(m) { G.mode = m; for (const [id, k] of [['modeRound', 'round'], ['modeTrain', 'training'], ['modeTune', 'tuner']]) document.getElementById(id).classList.toggle('sel', m === k); }
+document.getElementById('modeRound').onclick = () => setMode('round'); document.getElementById('modeTrain').onclick = () => setMode('training'); document.getElementById('modeTune').onclick = () => setMode('tuner'); G.mode = 'round';
+loadTuning(); updateTuneNote();
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
 document.getElementById('btnAgain').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); endEl.style.display = 'none'; overlay.style.display = 'flex'; G.inVR = false; hud.style.display = 'none'; hudPanel.visible = false; };
 
@@ -1523,7 +1615,7 @@ btnVR.onclick = async () => {
 checkVR();
 const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
-window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman, startTraining, COURSES };
+window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws, scene, makePigeon, makeCat, makePaw, animatePigeon, animateCat, PLUMAGE_POOL, makeHuman, animateHuman, startTraining, COURSES, startTuner, TUNER, loadTuning, resetTuning, CFG_DEFAULTS };
 </script>
 </body>
 </html>

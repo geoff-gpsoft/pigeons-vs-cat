@@ -71,6 +71,7 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] A crowd of people who stroll, jog, sit on the benches and chat; they block pigeons' line of sight, and the cat stalks in behind them
 - [x] Pecking: look down at a crumb and pull the trigger (or F); it only works with your head down
 - [x] Easier flight: fewer, stronger flaps, a real glide with dives, pull-ups and hand-banking that carves a turn
+- [x] Tuner mode: teaches the game your own moves. It asks for the controller motion you feel should mean each action (flap, forward, hover and backward strokes, wings in, glide, bank left and right; for the cat, where the ground is, a run push and a leap slam), derives the thresholds from the recording, plays the move back live so you can feel it, and keeps what you accept in the browser for every later round
 - [x] Training mode: a step-by-step course for each role (take off, climb, forward flight, glide, carve, bank left and right, dive, pull up, hover, fly backward, perch, hop, peck; walk, run, stalk, leap, jump onto things, climb, get up high, catch) with live flight numbers on the HUD
 - [x] Proper pigeon, cat and people models: smooth painted bodies, six feral plumages with wing bars and neck sheen, wings that fold along the flank, a tabby cat with a walking gait, crouch, leap stretch, swishing tail and ears that flatten
 - [x] People with faces, hair, hats, beards, scarves and backpacks in different heights and builds; proper walk and jog cycles, elbows, hands in laps when sitting
