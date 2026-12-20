@@ -27,20 +27,29 @@ predicted path and landing ring; once it's away, a bomb cam window rides down wi
 
 ### Cat
 
-| Action | VR | Desktop |
-|---|---|---|
-| Run / stalk | Left stick; push it gently to stalk, which pigeons facing away don't notice | WASD, hold Shift to stalk |
-| Turn | Right stick | Mouse |
-| Charge and leap | Hold the trigger to crouch, release to spring where you look | Hold Space, release |
-| Quick pounce | Tap the trigger | Click |
-| Wall kick | Trigger again while clawed onto a wall | Space or click while on a wall |
-| Climb a post | Run into a lamp post or column, stick up to shimmy, trigger to leap off | Walk into it, W to shimmy, Space to leap off |
+In VR your hands are paws, Gorilla Tag style. There is no stick movement.
 
-The cat keeps its momentum, so a running leap goes further. Look up to leap high, flat to leap far. In the air it claws a
-short wall-run up any wall it meets and mantles onto any ledge within reach, so the framing buildings go ledge by ledge,
-the gallery goes terrace, window ledge, roof, central block, attic, dome, and the column goes tier by tier up the pedestal.
-Walls and poles use up grip (the meter on the HUD), which comes back on solid ground. Only the column shaft itself is too
-smooth to climb.
+| Action | VR |
+|---|---|
+| Run | Push the ground behind you with a paw; alternate paws. Slow strokes stalk |
+| Leap | Shove the ground down hard with both paws and let go; the launch follows your stroke, so push back and down to leap forward |
+| Climb | Grab a wall, a lamp post, a column or a ledge and drag down. Push a ledge away from you to pull yourself over it |
+| Catch | Swipe a pigeon with a paw, or land on it |
+| Turn | Right stick snaps 30° |
+
+Holding on to walls and poles drains grip (the meter on the HUD). The ground and ledge tops are free. Grip comes back on
+solid ground. Every perch the pigeons use can be reached with practice.
+
+| Action | Desktop |
+|---|---|
+| Run / stalk | WASD, hold Shift to stalk |
+| Charge and leap | Hold Space, release; look up to leap high, flat to leap far |
+| Quick pounce | Click |
+| Wall kick | Space or click while clawed onto a wall |
+| Climb a post | Walk into a lamp post or column, W to shimmy, Space to leap off |
+
+On desktop the cat keeps its momentum, claws a short wall-run up any wall it meets in the air and mantles onto ledges
+within reach. Only the column shaft is too smooth to climb on desktop.
 
 ## Develop
 
@@ -57,6 +66,7 @@ Set `__pvc.CFG.timeScale = 4` to run the simulation faster.
 - [x] Landable scenery, perching flock, stroke-based flight, gaze steering, free look
 - [x] Poop meter, bombsight and trajectory preview, splats, cat stun
 - [x] Cat parkour: momentum, charged leaps, wall-runs, mantles, wall kicks, pole climbing on a grip budget
+- [x] VR cat: Gorilla Tag paw locomotion, climbing by grabbing, paw-swipe catches
 - [ ] Multiplayer: shared positions and game state over WebRTC
 - [ ] Proximity voice chat with distance falloff
 - [ ] Cosmetics

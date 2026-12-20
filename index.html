@@ -94,6 +94,9 @@ const CFG = {
   // player cat parkour: momentum, charged leaps aimed by gaze, wall-runs, mantles, wall kicks and pole climbing on a grip budget
   catRun: 4.6, catAccel: 14, catAirAccel: 5, leapMin: 5.2, leapMax: 8.8, leapCharge: 0.55, mantleReach: 1.15,
   wallRun: 3.4, wallRunTime: 0.45, wallSlide: 1.6, wallJump: 5.0, wallJumpUp: 6.4, climbSpeed: 2.2, climbMaxR: 0.9, grip: 9, gripRegen: 3,
+  // VR cat: paws are the controllers (Gorilla Tag style). pawGain scales how far a paw stroke moves the body, pawFloor sets
+  // the ground at a fraction of eye height so hanging hands just clear it, pawMax caps the body speed a push can give
+  pawGain: 3.2, pawJump: 4.5, pawFloor: 0.36, pawMax: 10, pawRadius: 0.03, pawCatch: 0.32,
   catchRadius: 0.8, alertRadius: 5.0, scareRadius: 1.5, timeScale: 1,
 };
 
@@ -697,7 +700,71 @@ function leap(c, speed, dir) { // dir: unit vector; a leap is a pounce, so it ca
   c.vel.set(dir.x / hz * speed * Math.cos(elev) + carryX, speed * Math.sin(elev), dir.z / hz * speed * Math.cos(elev) + carryZ);
   c.state = 'pounce'; c.pounceT = 9; c.grounded = false; c.climb = null; c.wallUsed = false; c.wallT = 0; c.charge = 0; c.noGrab = 0.3; SFX.pounce();
 }
+// ── VR cat: paw locomotion ──
+// Each controller is a paw. A paw that touches the ground or a wall sticks to it, so the body moves by the opposite of the
+// paw's motion: push the floor back to run, shove it down to jump, drag down a wall or a lamp post to climb it, pull on a
+// ledge to mantle. Wall and pole holds drain grip; the ground and ledge tops do not. Swiping a pigeon with a paw catches it.
+const paws = [0, 1].map(() => ({ last: new THREE.Vector3(), touching: false, wall: false }));
+const _pw = new THREE.Vector3(), _pm = new THREE.Vector3();
+function pawWorld(i, out) { return out.copy(ctrl[i].position).multiplyScalar(rig.scale.x).applyAxisAngle(_up, rig.rotation.y).add(rig.position); }
+const _up = new THREE.Vector3(0, 1, 0);
+function pawContact(H) {
+  const R = CFG.pawRadius;
+  const sup = heightAt(H.x, H.z, H.y + R + 0.05); if (H.y - R <= sup + 0.015) return { kind: 'floor' };
+  for (const s of surfaces) {
+    if (!(s.bottom < H.y && H.y < s.top - 0.03)) continue;
+    const dx = H.x - s.x, dz = H.z - s.z;
+    if (s.kind === 'box') { if (Math.abs(dx) <= s.hw + R + 0.02 && Math.abs(dz) <= s.hd + R + 0.02) return { kind: 'wall', s }; }
+    else if (Math.hypot(dx, dz) <= s.r + R + 0.02) return { kind: 'wall', s };
+  }
+  return null;
+}
+function updatePlayerCatVR(dt) {
+  const c = G.cat; const prevY = c.pos.y;
+  const ax = gamepadAxes(); snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; }
+  if (c.stunT > 0) c.stunT -= dt;
+  // the floor sits a little below hanging hands
+  const drop = camera.position.y * CFG.pawFloor * rig.scale.x; c.floorDrop = c.floorDrop === undefined ? drop : THREE.MathUtils.lerp(c.floorDrop, drop, Math.min(1, dt * 3));
+  rig.position.copy(c.pos); rig.position.y -= c.floorDrop;
+  _pm.set(0, 0, 0); let n = 0, wallHold = false;
+  const H = [pawWorld(0, new THREE.Vector3()), pawWorld(1, new THREE.Vector3())];
+  for (let i = 0; i < 2; i++) {
+    const ct = c.stunT > 0 ? null : pawContact(H[i]); const hold = !!ct && (ct.kind === 'floor' || c.grip > 0);
+    if (hold && paws[i].touching) { _pm.add(_pw.copy(paws[i].last).sub(H[i])); n++; if (ct.kind === 'wall') wallHold = true; }
+    paws[i].touching = hold; paws[i].wall = hold && ct.kind === 'wall';
+  }
+  // Strokes move the body pawGain times as far sideways. Vertically the body follows a paw on the ground 1:1 (so resting a paw
+  // on the floor is stable) but climbs a wall at full gain. The launch speed when the paws let go is the average of the last
+  // few frames of the stroke, with pawJump on the vertical, so a hard downward slap becomes a leap.
+  const hist = c.pawHist || (c.pawHist = []);
+  if (n > 0) {
+    _pm.divideScalar(n); const vg = wallHold ? CFG.pawGain : 1;
+    hist.push(new THREE.Vector3(_pm.x * CFG.pawGain / dt, _pm.y * CFG.pawJump / dt, _pm.z * CFG.pawGain / dt)); if (hist.length > 8) hist.shift();
+    _pm.set(_pm.x * CFG.pawGain, _pm.y * vg, _pm.z * CFG.pawGain); const sp = _pm.length() / dt; if (sp > CFG.pawMax) _pm.multiplyScalar(CFG.pawMax / sp);
+    c.pos.add(_pm); c.vel.copy(_pm).divideScalar(dt);
+    if (wallHold) c.grip = Math.max(0, c.grip - dt);
+  } else {
+    if (hist.length) { c.vel.set(0, 0, 0); for (const h of hist) c.vel.add(h); c.vel.divideScalar(hist.length); const sp = c.vel.length(); if (sp > CFG.pawMax) c.vel.multiplyScalar(CFG.pawMax / sp); hist.length = 0; }
+    c.vel.y -= CFG.gravity * dt;
+    if (c.grounded) { const f = Math.exp(-dt * 6); c.vel.x *= f; c.vel.z *= f; }
+    c.pos.addScaledVector(c.vel, dt);
+  }
+  c.pos.x = THREE.MathUtils.clamp(c.pos.x, -70, 70); c.pos.z = THREE.MathUtils.clamp(c.pos.z, -76, 56);
+  const r = resolveBody(c.pos, prevY, 0.35, 0.12);   // a slim body, so the paws can reach the walls
+  if (r.landed) {
+    if (inWater(c.pos)) { c.pos.y = 0.82; const w = waters.reduce((a, b) => Math.hypot(c.pos.x - b.x, c.pos.z - b.z) < Math.hypot(c.pos.x - a.x, c.pos.z - a.z) ? b : a); const d = Math.hypot(c.pos.x - w.x, c.pos.z - w.z) || 1; c.vel.set((c.pos.x - w.x) / d * 3, 2.5, (c.pos.z - w.z) / d * 3); c.grounded = false; say('Cats hate water!', 1.2); }
+    else { c.grounded = true; if (c.vel.y < 0) c.vel.y = 0; }
+  } else c.grounded = false;
+  if (c.grounded || (n > 0 && !wallHold)) c.grip = Math.min(CFG.grip, c.grip + CFG.gripRegen * dt);
+  const hs = Math.hypot(c.vel.x, c.vel.z); c.speedNow = c.grounded ? hs : 0;
+  c.state = !c.grounded && hs > 2 ? 'pounce' : 'stalk';   // a fast leap can land on a pigeon
+  rig.position.copy(c.pos); rig.position.y -= c.floorDrop;
+  for (let i = 0; i < 2; i++) pawWorld(i, paws[i].last);   // where the paws are now: next frame's stroke is measured from here
+  checkCatches(c);
+  if (c.stunT <= 0) for (const p of G.pigeons) { if (!p.alive) continue; for (let i = 0; i < 2; i++) { if (Math.hypot(paws[i].last.x - p.pos.x, paws[i].last.y - p.pos.y - 0.12, paws[i].last.z - p.pos.z) < CFG.pawCatch) { catchPigeon(c, p); break; } } }
+}
 function updatePlayerCat(dt) {
+  if (G.inVR) return updatePlayerCatVR(dt);
   const c = G.cat; const yaw = headYaw(); const fwd = tmpV2.set(-Math.sin(yaw), 0, -Math.cos(yaw)); const right = tmpV3.set(-fwd.z, 0, fwd.x);
   let mx = 0, mz = 0, btn = false, stalk = false;
   if (G.inVR) { const ax = gamepadAxes(); mx = ax.lx; mz = ax.ly; btn = ax.trig || ax.btnA; stalk = Math.hypot(mx, mz) < 0.5; snapCool = Math.max(0, snapCool - dt); if (Math.abs(ax.rx) > 0.7 && snapCool === 0) { rig.rotation.y -= Math.sign(ax.rx) * Math.PI / 6; snapCool = 0.3; } }
@@ -776,18 +843,18 @@ function updatePlayerCat(dt) {
   rig.position.copy(c.pos); rig.position.y -= c.crouch;
   checkCatches(c);
 }
+function catchPigeon(c, p) {
+  p.alive = false; p.mesh.visible = false; c.caught++; burstFeathers(p.pos); SFX.caught();
+  if (p.isPlayer) { G.alive = false; say('The cat got you!', 4); }
+  else say(c.isPlayer ? `Got ${p.name}!` : `${p.name} was caught!`, 2);
+  for (const q of G.pigeons) if (q.alive && !q.isPlayer && q.pos.distanceTo(p.pos) < 14) { q.fear = 1.5 + Math.random(); }   // the flock panics
+  SFX.alarm();
+}
 function checkCatches(c) {
   if (c.state !== 'pounce') return;
   for (const p of G.pigeons) {
     if (!p.alive) continue;
-    if (Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z) < CFG.catchRadius && p.pos.y - c.pos.y < 0.9 && p.pos.y - c.pos.y > -0.6) {
-      p.alive = false; p.mesh.visible = false; c.caught++; burstFeathers(p.pos); SFX.caught();
-      if (p.isPlayer) { G.alive = false; say('The cat got you!', 4); }
-      else say(c.isPlayer ? `Got ${p.name}!` : `${p.name} was caught!`, 2);
-      // the flock panics
-      for (const q of G.pigeons) if (q.alive && !q.isPlayer && q.pos.distanceTo(p.pos) < 14) { q.fear = 1.5 + Math.random(); }
-      SFX.alarm();
-    }
+    if (Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z) < CFG.catchRadius && p.pos.y - c.pos.y < 0.9 && p.pos.y - c.pos.y > -0.6) catchPigeon(c, p);
   }
 }
 
@@ -962,7 +1029,7 @@ renderer.setAnimationLoop(() => {
 const btnVR = document.getElementById('btnVR'), btnDesk = document.getElementById('btnDesk'), helpText = document.getElementById('helpText');
 function setRole(r) { G.role = r; document.getElementById('rolePigeon').classList.toggle('sel', r === 'pigeon'); document.getElementById('roleCat').classList.toggle('sel', r === 'cat'); helpText.innerHTML = r === 'pigeon'
   ? 'VR: swing both arms down to flap. Tilt your hands forward as you stroke to fly forward, keep them level to hover, tilt back to fly backward. Stroke harder on one side to bank. Once you have speed you fly where you look: turn your head to carve a turn, look up to climb, down to dive. Arms out wide to glide, wider is better. Airborne, the right stick only looks around. Land on anything. Eat crumbs to fill the poop meter, then left trigger or X/A: bombs away.<br>Desktop: <code>Space</code> flap (hold <code>S</code> for a backward stroke, <code>X</code> to hover, <code>A</code>/<code>D</code> to bank), mouse steers, hold <code>Shift</code> to glide, hold the <b>right mouse button</b> to look around without steering, <code>WASD</code> walk. Click the game to capture the mouse.'
-  : 'VR: left stick to run (push it gently to stalk), right stick to turn. Hold the trigger to crouch and charge, let go to spring where you look: look up for height, flat for distance. In the air you claw a short way up any wall you hit and pull yourself onto a ledge within reach; press the trigger again against a wall to kick off it. Run into a lamp post or a column and you climb it: stick up to shimmy, trigger to leap off. Your grip runs out on walls and poles and comes back on the ground. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
+  : 'VR: your hands are paws. Push the ground behind you to run, shove it down hard to leap, and let go to fly. Grab a wall, a lamp post or a ledge and drag down to climb it. Swipe a pigeon with a paw, or land on it, to catch it. Holding on to walls and poles uses grip, which comes back on the ground. Right stick turns. Every perch the pigeons use can be reached.<br>Desktop: <code>WASD</code> run, hold <code>Shift</code> to stalk, hold <code>Space</code> to charge and release to leap, click for a quick pounce, mouse to aim.'; try { window.claude?.hot?.snapshot(() => ({ role: G.role })); } catch (e) {} }
 document.getElementById('rolePigeon').onclick = () => setRole('pigeon'); document.getElementById('roleCat').onclick = () => setRole('cat');
 btnDesk.onclick = () => { audioInit(); startRound(false); setTimeout(() => renderer.domElement.requestPointerLock?.(), 50); };
 document.getElementById('btnAgain').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); endEl.style.display = 'none'; overlay.style.display = 'flex'; G.inVR = false; hud.style.display = 'none'; hudPanel.visible = false; };
@@ -983,7 +1050,7 @@ btnVR.onclick = async () => {
 checkVR();
 const boot = (d) => { setRole(d?.role === 'cat' ? 'cat' : 'pigeon'); };
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot({});
-window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt };
+window.__pvc = { G, rig, camera, mouse, CFG, THREE, surfaces, perchSpots, resolveBody, keys, poops, splats, heightAt, ctrl, paws };
 </script>
 </body>
 </html>
